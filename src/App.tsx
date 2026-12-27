@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import {
   GlassBadge,
   GlassButton,
@@ -19,7 +19,9 @@ import DotGrid from '@/components/DotGrid'
 import MagicBento, { type MagicBentoItem } from '@/components/MagicBento'
 import GlareHover from '@/components/GlareHover'
 import FadeContent from '@/components/FadeContent'
-import Carousel, { type CarouselEntry } from '@/components/Carousel'
+import { HoverZoom } from '@/components/HoverZoom'
+import { Lightbox } from '@/components/Lightbox'
+import { Walkthrough } from '@/components/Walkthrough'
 import { TextEffect } from '@/components/motion-primitives/text-effect'
 import {
   ImageComparison,
@@ -60,7 +62,16 @@ const CAPABILITIES = [
   'Backup and restore',
 ]
 
-function bentoCard(label: string, title: string, description: string, shot: string) {
+const BENTO_SHOTS = [
+  SHOTS.savedTop,
+  SHOTS.routeStart,
+  SHOTS.playback,
+  SHOTS.draw,
+  SHOTS.joystick,
+  SHOTS.savedBackup,
+]
+
+function bentoCard(label: string, title: string, description: string, shot: string): MagicBentoItem {
   return {
     label,
     title,
@@ -68,8 +79,13 @@ function bentoCard(label: string, title: string, description: string, shot: stri
     colSpan: 1,
     content: (
       <div className="flex h-full flex-col p-3">
-        <div className="relative min-h-0 flex-1 overflow-hidden rounded-[14px] border border-black/5 bg-[#f2f2f7]">
-          <img src={shot} alt={title} className="h-full w-full object-cover object-top" draggable={false} />
+        <div className="relative min-h-0 flex-1 flex justify-center rounded-[14px] border border-black/5 bg-[#eef1f7] overflow-hidden">
+          <img
+            src={shot}
+            alt={title}
+            className="h-full w-auto max-w-full object-contain"
+            draggable={false}
+          />
         </div>
         <div className="px-1 pt-3">
           <div className="font-mono text-[10px] uppercase tracking-wide text-[#0a84ff]">{label}</div>
@@ -78,19 +94,19 @@ function bentoCard(label: string, title: string, description: string, shot: stri
         </div>
       </div>
     ),
-  } satisfies MagicBentoItem
+  }
 }
 
 const BENTO_ITEMS: MagicBentoItem[] = [
-  bentoCard('MENU', 'Everything in three tabs', 'Location, Route, and Saved. No nested settings dumps, no extra tab.', SHOTS.savedTop),
-  bentoCard('ROUTES', 'Multi-stop routes', 'Add up to 10 stops, each with its own path, wait, and place type.', SHOTS.routeStart),
-  bentoCard('PLAYBACK', 'Live route controls', 'Pause, Slower, Faster, and Hold Here while the route is running.', SHOTS.playback),
-  bentoCard('DRAW', 'Paint your own path', 'Draw a direct leg with one finger, pan with two, then Undo or Done.', SHOTS.draw),
-  bentoCard('JOYSTICK', 'Move by hand', 'Walk, Jog, Run, Bike, or Drive presets with a live speed HUD.', SHOTS.joystick),
-  bentoCard('SAVED', 'Places and backups', 'Bookmarks, saved routes, recents, and JSON backup to file or clipboard.', SHOTS.savedBackup),
+  bentoCard('MENU', 'Everything in three tabs', 'Location, Route, and Saved. No nested settings dumps, no extra tab.', BENTO_SHOTS[0]),
+  bentoCard('ROUTES', 'Multi-stop routes', 'Add up to 10 stops, each with its own path, wait, and place type.', BENTO_SHOTS[1]),
+  bentoCard('PLAYBACK', 'Live route controls', 'Pause, Slower, Faster, and Hold Here while the route is running.', BENTO_SHOTS[2]),
+  bentoCard('DRAW', 'Paint your own path', 'Draw a direct leg with one finger, pan with two, then Undo or Done.', BENTO_SHOTS[3]),
+  bentoCard('JOYSTICK', 'Move by hand', 'Walk, Jog, Run, Bike, or Drive presets with a live speed HUD.', BENTO_SHOTS[4]),
+  bentoCard('SAVED', 'Places and backups', 'Bookmarks, saved routes, recents, and JSON backup to file or clipboard.', BENTO_SHOTS[5]),
 ]
 
-const GALLERY_ITEMS: CarouselEntry[] = [
+const GALLERY_ITEMS = [
   { image: SHOTS.dark, title: 'Location · Dark', description: 'Spoofing active inside Life360' },
   { image: SHOTS.drift, title: 'GPS Drift', description: 'Purple circle shows the drift radius' },
   { image: SHOTS.simulating, title: 'Route Simulating', description: 'Live vehicle marker on the route' },
@@ -163,6 +179,12 @@ function CopyChecksum() {
 
 export default function App() {
   const [installMethod, setInstallMethod] = useState<InstallMethod>('live')
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false)
+  const [lightbox, setLightbox] = useState<{
+    src: string
+    title: string
+    description: string
+  } | null>(null)
   const methodIndex: Record<InstallMethod, number> = { live: 0, sideloadly: 1, troll: 2 }
 
   return (
@@ -176,6 +198,13 @@ export default function App() {
         </div>
 
         <SiteToast />
+        <Walkthrough open={walkthroughOpen} onClose={() => setWalkthroughOpen(false)} />
+        <Lightbox
+          src={lightbox?.src ?? null}
+          title={lightbox?.title}
+          description={lightbox?.description}
+          onClose={() => setLightbox(null)}
+        />
 
         {/* Navigation */}
         <header className="sticky top-0 z-30 border-b border-white/50 bg-white/50 backdrop-blur-xl">
@@ -239,11 +268,11 @@ export default function App() {
                     size="xl"
                     material="tinted"
                     className="bg-[#0a84ff] !text-white"
-                    icon={<span aria-hidden="true">↓</span>}
+                    icon={<span aria-hidden="true">→</span>}
                     iconPosition="end"
-                    onClick={DOWNLOAD_ACTION}
+                    onClick={() => setWalkthroughOpen(true)}
                   >
-                    Download LocationSpoofer.dylib
+                    See How It Works
                   </GlassButton>
                   <a
                     href="#install"
@@ -251,6 +280,13 @@ export default function App() {
                   >
                     How to Install →
                   </a>
+                  <button
+                    type="button"
+                    onClick={DOWNLOAD_ACTION}
+                    className="text-xs font-mono text-[#5b6478] hover:text-[#111827] underline underline-offset-4 min-h-[44px] inline-flex items-center cursor-pointer"
+                  >
+                    Download .dylib ↓
+                  </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-[#5b6478]">
                   <span>MIT License</span><span>&bull;</span>
@@ -261,31 +297,40 @@ export default function App() {
               </div>
 
               <div className="lg:col-span-6 flex flex-col items-center">
-                <GlareHover
-                  width="100%"
-                  height="100%"
-                  borderRadius="36px"
-                  glareColor="#ffffff"
-                  glareOpacity={0.28}
-                  className="inline-flex justify-center"
-                >
-                  <IPhone17ProMax
-                    frameColor="graphite"
-                    showStatusBar={false}
-                    showHomeIndicator={false}
-                    className="!p-0"
+                <HoverZoom src={SHOTS.dark} className="w-full flex justify-center">
+                  <GlareHover
+                    width="100%"
+                    height="100%"
+                    borderRadius="36px"
+                    glareColor="#ffffff"
+                    glareOpacity={0.28}
+                    className="inline-flex justify-center"
                   >
-                    <div className="-mt-14 h-[calc(100%+3.5rem)] w-full">
-                      <img
-                        src={SHOTS.dark}
-                        alt="LSpoof+ Location tab in dark mode inside Life360"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                  </IPhone17ProMax>
-                </GlareHover>
+                    <IPhone17ProMax
+                      frameColor="graphite"
+                      showStatusBar={false}
+                      showHomeIndicator={false}
+                      className="!p-0"
+                      onScreenTap={() =>
+                        setLightbox({
+                          src: SHOTS.dark,
+                          title: 'Location · Dark',
+                          description: 'Spoofing active inside Life360 · click the island to resize it',
+                        })
+                      }
+                    >
+                      <div className="-mt-14 h-[calc(100%+3.5rem)] w-full">
+                        <img
+                          src={SHOTS.dark}
+                          alt="LSpoof+ Location tab in dark mode inside Life360"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    </IPhone17ProMax>
+                  </GlareHover>
+                </HoverZoom>
                 <p className="mt-3 text-[11px] font-mono text-[#5b6478] text-center">
-                  Real screenshot · LSpoof+ v2.0.0 inside Life360
+                  Real screenshot · click the screen to enlarge · LSpoof+ v2.0.0 inside Life360
                 </p>
               </div>
             </div>
@@ -307,7 +352,7 @@ export default function App() {
             <FadeContent blur duration={650}>
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
                 <div className="lg:col-span-6 flex flex-col items-center">
-                  <ImageComparison enableHover className="relative aspect-[1170/2532] w-full max-w-[290px] rounded-[34px] overflow-hidden border-[6px] border-[#1a1a1e] shadow-[0_24px_60px_-20px_rgba(20,40,90,0.4)]">
+                  <ImageComparison className="relative aspect-[1170/2532] w-full max-w-[290px] rounded-[34px] overflow-hidden border-[6px] border-[#1a1a1e] shadow-[0_24px_60px_-20px_rgba(20,40,90,0.4)]">
                     <ImageComparisonImage
                       src={SHOTS.dark}
                       alt="LSpoof+ dark appearance"
@@ -358,8 +403,17 @@ export default function App() {
                 gap={16}
                 radius={20}
                 enableSpotlight={true}
-                enableBorderGlow={true}
+                enableBorderGlow={false}
                 clickEffect={true}
+                style={{ '--mb-highlight': 'rgba(255,255,255,0.85)', '--mb-edge': 'rgba(24,24,27,0.08)' } as CSSProperties}
+                onItemClick={(_item, index) => {
+                  const entry = BENTO_ITEMS[index]
+                  setLightbox({
+                    src: BENTO_SHOTS[index] ?? '',
+                    title: entry.title ?? '',
+                    description: entry.description ?? '',
+                  })
+                }}
               />
             </FadeContent>
           </section>
@@ -374,20 +428,34 @@ export default function App() {
                     Every screen, up close.
                   </h2>
                 </div>
-                <p className="text-xs text-[#5b6478]">Drag or use the arrow keys to step through.</p>
+                <p className="text-xs text-[#5b6478]">Hover to zoom in, click any screen to open it full size.</p>
               </div>
-              <Carousel
-                items={GALLERY_ITEMS}
-                theme="light"
-                baseWidth={235}
-                aspectRatio={0.462}
-                effect="slide"
-                indicator="counter"
-                arrows={true}
-                draggable={true}
-                radius={22}
-                gap={18}
-              />
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                {GALLERY_ITEMS.map((item) => (
+                  <button
+                    key={item.title}
+                    type="button"
+                    onClick={() => setLightbox({ src: item.image, title: item.title, description: item.description })}
+                    className="text-left group cursor-pointer"
+                    aria-label={`Open ${item.title} full size`}
+                  >
+                    <HoverZoom src={item.image} className="w-full">
+                      <div className="aspect-[1170/2532] w-full overflow-hidden rounded-[20px] border-[4px] border-[#1b1b20] bg-[#0b0b0e] shadow-[0_14px_32px_-16px_rgba(20,40,90,0.4)] transition-transform duration-200 group-hover:-translate-y-1">
+                        <img
+                          src={item.image}
+                          alt={item.title}
+                          className="h-full w-full object-contain"
+                          draggable={false}
+                        />
+                      </div>
+                    </HoverZoom>
+                    <div className="pt-2.5 px-1">
+                      <div className="text-xs font-semibold text-[#111827]">{item.title}</div>
+                      <div className="text-[10px] text-[#5b6478] mt-0.5 leading-snug">{item.description}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
             </FadeContent>
           </section>
 
