@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   GlassBadge,
   GlassButton,
@@ -16,12 +16,21 @@ import {
 import { SiteToast, showToast } from '@/components/SiteToast'
 
 import DotGrid from '@/components/DotGrid'
-import MagicBento, { type MagicBentoItem } from '@/components/MagicBento'
 import GlareHover from '@/components/GlareHover'
 import FadeContent from '@/components/FadeContent'
 import { HoverZoom } from '@/components/HoverZoom'
-import { Lightbox } from '@/components/Lightbox'
+import { Lightbox, type GalleryItem } from '@/components/Lightbox'
 import { Walkthrough } from '@/components/Walkthrough'
+import RipplesRaw from 'react-ripples'
+import type { ComponentType } from 'react'
+
+// react-ripples ships React 18-era pointer capture types; its runtime works on React 19.
+const Ripples = RipplesRaw as unknown as ComponentType<{
+  children?: ReactNode
+  color?: string
+  during?: number
+  className?: string
+}>
 import { TextEffect } from '@/components/motion-primitives/text-effect'
 import {
   ImageComparison,
@@ -62,51 +71,7 @@ const CAPABILITIES = [
   'Backup and restore',
 ]
 
-const BENTO_SHOTS = [
-  SHOTS.savedTop,
-  SHOTS.routeStart,
-  SHOTS.playback,
-  SHOTS.draw,
-  SHOTS.joystick,
-  SHOTS.savedBackup,
-]
-
-function bentoCard(label: string, title: string, description: string, shot: string): MagicBentoItem {
-  return {
-    label,
-    title,
-    description,
-    colSpan: 1,
-    content: (
-      <div className="flex h-full flex-col p-3">
-        <div className="relative min-h-0 flex-1 flex justify-center rounded-[14px] border border-black/5 bg-[#eef1f7] overflow-hidden">
-          <img
-            src={shot}
-            alt={title}
-            className="h-full w-auto max-w-full object-contain"
-            draggable={false}
-          />
-        </div>
-        <div className="px-1 pt-3">
-          <div className="font-mono text-[10px] uppercase tracking-wide text-[#0a84ff]">{label}</div>
-          <h3 className="text-sm font-semibold text-[#111827] mt-1">{title}</h3>
-          <p className="text-xs text-[#4b5563] mt-1 leading-relaxed">{description}</p>
-        </div>
-      </div>
-    ),
-  }
-}
-
-const BENTO_ITEMS: MagicBentoItem[] = [
-  bentoCard('MENU', 'Everything in three tabs', 'Location, Route, and Saved. No nested settings dumps, no extra tab.', BENTO_SHOTS[0]),
-  bentoCard('ROUTES', 'Multi-stop routes', 'Add up to 10 stops, each with its own path, wait, and place type.', BENTO_SHOTS[1]),
-  bentoCard('PLAYBACK', 'Live route controls', 'Pause, Slower, Faster, and Hold Here while the route is running.', BENTO_SHOTS[2]),
-  bentoCard('DRAW', 'Paint your own path', 'Draw a direct leg with one finger, pan with two, then Undo or Done.', BENTO_SHOTS[3]),
-  bentoCard('JOYSTICK', 'Move by hand', 'Walk, Jog, Run, Bike, or Drive presets with a live speed HUD.', BENTO_SHOTS[4]),
-  bentoCard('SAVED', 'Places and backups', 'Bookmarks, saved routes, recents, and JSON backup to file or clipboard.', BENTO_SHOTS[5]),
-]
-
-const GALLERY_ITEMS = [
+const GALLERY_ITEMS: GalleryItem[] = [
   { image: SHOTS.dark, title: 'Location · Dark', description: 'Spoofing active inside Life360' },
   { image: SHOTS.drift, title: 'GPS Drift', description: 'Purple circle shows the drift radius' },
   { image: SHOTS.simulating, title: 'Route Simulating', description: 'Live vehicle marker on the route' },
@@ -180,11 +145,7 @@ function CopyChecksum() {
 export default function App() {
   const [installMethod, setInstallMethod] = useState<InstallMethod>('live')
   const [walkthroughOpen, setWalkthroughOpen] = useState(false)
-  const [lightbox, setLightbox] = useState<{
-    src: string
-    title: string
-    description: string
-  } | null>(null)
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const methodIndex: Record<InstallMethod, number> = { live: 0, sideloadly: 1, troll: 2 }
 
   return (
@@ -200,10 +161,10 @@ export default function App() {
         <SiteToast />
         <Walkthrough open={walkthroughOpen} onClose={() => setWalkthroughOpen(false)} />
         <Lightbox
-          src={lightbox?.src ?? null}
-          title={lightbox?.title}
-          description={lightbox?.description}
-          onClose={() => setLightbox(null)}
+          items={GALLERY_ITEMS}
+          index={lightboxIndex}
+          onIndexChange={setLightboxIndex}
+          onClose={() => setLightboxIndex(null)}
         />
 
         {/* Navigation */}
@@ -264,16 +225,13 @@ export default function App() {
                   Works with LiveContainer, TrollStore, and Sideloadly. Tap the floating button or hold three fingers to drop a pin, follow a multi-stop route, draw your own path, and add natural GPS movement—no computer needed.
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <GlassButton
-                    size="xl"
-                    material="tinted"
-                    className="bg-[#0a84ff] !text-white"
-                    icon={<span aria-hidden="true">→</span>}
-                    iconPosition="end"
+                  <button
+                    type="button"
                     onClick={() => setWalkthroughOpen(true)}
+                    className="inline-flex h-16 items-center justify-center gap-2 rounded-full bg-[#0a84ff] px-8 text-[15px] font-semibold text-white shadow-[0_12px_34px_-12px_rgba(10,132,255,0.7)] transition-transform duration-150 hover:bg-[#0071e3] active:scale-95 cursor-pointer"
                   >
-                    See How It Works
-                  </GlassButton>
+                    See How It Works <span aria-hidden="true">→</span>
+                  </button>
                   <a
                     href="#install"
                     className="text-sm font-medium text-[#374151] hover:text-[#111827] px-3 min-h-[44px] inline-flex items-center"
@@ -311,13 +269,7 @@ export default function App() {
                       showStatusBar={false}
                       showHomeIndicator={false}
                       className="!p-0"
-                      onScreenTap={() =>
-                        setLightbox({
-                          src: SHOTS.dark,
-                          title: 'Location · Dark',
-                          description: 'Spoofing active inside Life360 · click the island to resize it',
-                        })
-                      }
+                      onScreenTap={() => setLightboxIndex(0)}
                     >
                       <div className="-mt-14 h-[calc(100%+3.5rem)] w-full">
                         <img
@@ -352,7 +304,7 @@ export default function App() {
             <FadeContent blur duration={650}>
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
                 <div className="lg:col-span-6 flex flex-col items-center">
-                  <ImageComparison className="relative aspect-[1170/2532] w-full max-w-[290px] rounded-[34px] overflow-hidden border-[6px] border-[#1a1a1e] shadow-[0_24px_60px_-20px_rgba(20,40,90,0.4)]">
+                  <ImageComparison enableHover className="relative aspect-[1170/2532] w-full max-w-[290px] rounded-[34px] overflow-hidden border-[6px] border-[#1a1a1e] shadow-[0_24px_60px_-20px_rgba(20,40,90,0.4)]">
                     <ImageComparisonImage
                       src={SHOTS.dark}
                       alt="LSpoof+ dark appearance"
@@ -385,39 +337,6 @@ export default function App() {
             </FadeContent>
           </section>
 
-          {/* Feature bento with real screenshots */}
-          <section className="max-w-6xl mx-auto px-5 pb-20">
-            <FadeContent blur duration={650}>
-              <div className="space-y-2 mb-8">
-                <div className="font-mono text-[11px] uppercase tracking-wide text-[#5b6478]">What you can do</div>
-                <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.035em] text-[#111827]">
-                  The whole v2 toolkit.
-                </h2>
-              </div>
-              <MagicBento
-                items={BENTO_ITEMS}
-                theme="light"
-                glowColor="#0a84ff"
-                columns={3}
-                rowHeight={380}
-                gap={16}
-                radius={20}
-                enableSpotlight={true}
-                enableBorderGlow={false}
-                clickEffect={true}
-                style={{ '--mb-highlight': 'rgba(255,255,255,0.85)', '--mb-edge': 'rgba(24,24,27,0.08)' } as CSSProperties}
-                onItemClick={(_item, index) => {
-                  const entry = BENTO_ITEMS[index]
-                  setLightbox({
-                    src: BENTO_SHOTS[index] ?? '',
-                    title: entry.title ?? '',
-                    description: entry.description ?? '',
-                  })
-                }}
-              />
-            </FadeContent>
-          </section>
-
           {/* Screenshot gallery */}
           <section className="max-w-6xl mx-auto px-5 pb-20">
             <FadeContent blur duration={650}>
@@ -428,32 +347,35 @@ export default function App() {
                     Every screen, up close.
                   </h2>
                 </div>
-                <p className="text-xs text-[#5b6478]">Hover to zoom in, click any screen to open it full size.</p>
+                <p className="text-xs text-[#5b6478]">Hover to zoom in, tap a screen for full size with ← / → navigation.</p>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                {GALLERY_ITEMS.map((item) => (
-                  <button
-                    key={item.title}
-                    type="button"
-                    onClick={() => setLightbox({ src: item.image, title: item.title, description: item.description })}
-                    className="text-left group cursor-pointer"
-                    aria-label={`Open ${item.title} full size`}
-                  >
-                    <HoverZoom src={item.image} className="w-full">
-                      <div className="aspect-[1170/2532] w-full overflow-hidden rounded-[20px] border-[4px] border-[#1b1b20] bg-[#0b0b0e] shadow-[0_14px_32px_-16px_rgba(20,40,90,0.4)] transition-transform duration-200 group-hover:-translate-y-1">
-                        <img
-                          src={item.image}
-                          alt={item.title}
-                          className="h-full w-full object-contain"
-                          draggable={false}
-                        />
-                      </div>
-                    </HoverZoom>
+                {GALLERY_ITEMS.map((item, i) => (
+                  <div key={item.title} className="text-left">
+                    <Ripples color="rgba(10,132,255,0.32)" during={1200} className="rounded-[20px]">
+                      <button
+                        type="button"
+                        onClick={() => setLightboxIndex(i)}
+                        className="w-full text-left group cursor-pointer block"
+                        aria-label={`Open ${item.title} full size`}
+                      >
+                        <HoverZoom src={item.image} className="w-full">
+                          <div className="aspect-[1170/2532] w-full overflow-hidden rounded-[20px] border-[4px] border-[#1b1b20] bg-[#0b0b0e] shadow-[0_14px_32px_-16px_rgba(20,40,90,0.4)] transition-transform duration-200 group-hover:-translate-y-1">
+                            <img
+                              src={item.image}
+                              alt={item.title}
+                              className="h-full w-full object-contain"
+                              draggable={false}
+                            />
+                          </div>
+                        </HoverZoom>
+                      </button>
+                    </Ripples>
                     <div className="pt-2.5 px-1">
                       <div className="text-xs font-semibold text-[#111827]">{item.title}</div>
                       <div className="text-[10px] text-[#5b6478] mt-0.5 leading-snug">{item.description}</div>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             </FadeContent>

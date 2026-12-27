@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
-const PREVIEW_W = 240
-const PREVIEW_H = 360
-const ZOOM = 1.9
-const SHOW_DELAY = 130
+const CARD_W = 220
+const CARD_H = 440
+const SHOW_DELAY = 70
 
 type HoverZoomProps = {
   src: string
@@ -12,24 +11,41 @@ type HoverZoomProps = {
   className?: string
 }
 
-/** Amazon-style hover lens: a zoomed frame above/beside the cursor, never trapping scroll. */
+/**
+ * Amazon-style hover preview: an enlarged, uncropped photo in a frame that
+ * follows the cursor. Position is written straight to the DOM inside rAF so
+ * moving the pointer never triggers a React render (no lag or stretching).
+ */
 export function HoverZoom({ src, alt = '', children, className = '' }: HoverZoomProps) {
-  const [lens, setLens] = useState<{
-    left: number
-    top: number
-    bgX: number
-    bgY: number
-    bgW: number
-    bgH: number
-  } | null>(null)
+  const [visible, setVisible] = useState(false)
+  const cardRef = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const raf = useRef<number | null>(null)
+  const lastEvent = useRef<{ x: number; y: number } | null>(null)
   const suppressedUntil = useRef(0)
+
+  const place = () => {
+    raf.current = null
+    const card = cardRef.current
+    const pos = lastEvent.current
+    if (!card || !pos) return
+
+    // Above the cursor; beside it if there is no room above. Never below over card text.
+    let x = pos.x - CARD_W / 2
+    let y = pos.y - CARD_H - 18
+    if (y < 12) {
+      y = Math.min(Math.max(12, pos.y - CARD_H / 2), Math.max(12, window.innerHeight - CARD_H - 12))
+      x = pos.x + 22 + CARD_W < window.innerWidth ? pos.x + 22 : pos.x - 22 - CARD_W
+    }
+    x = Math.min(Math.max(12, x), Math.max(12, window.innerWidth - CARD_W - 12))
+    card.style.transform = `translate3d(${x}px, ${y}px, 0)`
+  }
 
   useEffect(() => {
     const onScroll = () => {
-      suppressedUntil.current = performance.now() + 320
+      suppressedUntil.current = performance.now() + 260
       if (timer.current) clearTimeout(timer.current)
-      setLens(null)
+      setVisible(false)
     }
     window.addEventListener('wheel', onScroll, { passive: true })
     window.addEventListener('scroll', onScroll, { passive: true })
@@ -37,65 +53,42 @@ export function HoverZoom({ src, alt = '', children, className = '' }: HoverZoom
       window.removeEventListener('wheel', onScroll)
       window.removeEventListener('scroll', onScroll)
       if (timer.current) clearTimeout(timer.current)
+      if (raf.current !== null) cancelAnimationFrame(raf.current)
     }
   }, [])
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || performance.now() < suppressedUntil.current) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) return
-
-    const relX = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    const relY = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
-    const bgW = rect.width * ZOOM
-    const bgH = rect.height * ZOOM
-    const bgX = Math.min(0, Math.max(PREVIEW_W - bgW, PREVIEW_W / 2 - relX * bgW))
-    const bgY = Math.min(0, Math.max(PREVIEW_H - bgH, PREVIEW_H / 2 - relY * bgH))
-
-    const aboveTop = e.clientY - PREVIEW_H - 18
-    const left = Math.min(
-      Math.max(12, e.clientX - PREVIEW_W / 2),
-      Math.max(12, window.innerWidth - PREVIEW_W - 12),
-    )
-    // Above the cursor first; if there is no room, sit beside it (never below over card text).
-    let top = aboveTop
-    let finalLeft = left
-    if (aboveTop < 12) {
-      top = Math.min(Math.max(12, e.clientY - PREVIEW_H / 2), Math.max(12, window.innerHeight - PREVIEW_H - 12))
-      finalLeft = e.clientX + 22 + PREVIEW_W < window.innerWidth ? e.clientX + 22 : Math.max(12, e.clientX - 22 - PREVIEW_W)
+    lastEvent.current = { x: e.clientX, y: e.clientY }
+    if (raf.current === null) raf.current = requestAnimationFrame(place)
+    if (!visible && !timer.current) {
+      timer.current = setTimeout(() => {
+        timer.current = null
+        if (performance.now() >= suppressedUntil.current) {
+          setVisible(true)
+          raf.current = requestAnimationFrame(place)
+        }
+      }, SHOW_DELAY)
     }
-
-    const next = { left: finalLeft, top, bgX, bgY, bgW, bgH }
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => {
-      if (performance.now() >= suppressedUntil.current) setLens(next)
-    }, SHOW_DELAY)
   }
 
   const onPointerLeave = () => {
     if (timer.current) clearTimeout(timer.current)
-    setLens(null)
+    timer.current = null
+    setVisible(false)
   }
 
   return (
     <div className={className} onPointerMove={onPointerMove} onPointerLeave={onPointerLeave}>
       {children}
-      {lens && (
+      {visible && (
         <div
+          ref={cardRef}
           aria-hidden="true"
-          className="pointer-events-none fixed z-[70] overflow-hidden rounded-[14px] border border-white/80 bg-[#f2f2f7] shadow-[0_18px_50px_-12px_rgba(20,40,90,0.45),0_2px_10px_rgba(20,40,90,0.18)]"
-          style={{ left: lens.left, top: lens.top, width: PREVIEW_W, height: PREVIEW_H }}
+          className="pointer-events-none fixed left-0 top-0 z-[70] overflow-hidden rounded-[16px] border border-white/85 bg-[#f3f5fa] shadow-[0_20px_55px_-12px_rgba(20,40,90,0.45),0_2px_10px_rgba(20,40,90,0.15)] will-change-transform"
+          style={{ width: CARD_W, height: CARD_H }}
         >
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              backgroundImage: `url("${src}")`,
-              backgroundRepeat: 'no-repeat',
-              backgroundSize: `${lens.bgW}px ${lens.bgH}px`,
-              backgroundPosition: `${lens.bgX}px ${lens.bgY}px`,
-            }}
-          />
+          <img src={src} alt={alt} className="h-full w-full object-contain" draggable={false} />
         </div>
       )}
     </div>
