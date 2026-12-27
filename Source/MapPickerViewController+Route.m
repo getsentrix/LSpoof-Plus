@@ -681,13 +681,22 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     CLLocation *location = [[CLLocation alloc] initWithLatitude:coord.latitude longitude:coord.longitude];
 
     if (gesture.state == UIGestureRecognizerStateBegan) {
-        self.drawRawPoints = [NSMutableArray arrayWithObject:location];
-        self.drawnPathPoints = [NSMutableArray arrayWithObject:location];
+        // Freehand paint: keep the existing stroke and append as soon as a finger
+        // touches down again, so drawing mode stays active until two-finger pan
+        // moves the map or you tap Done / Undo.
+        if (!self.drawRawPoints || self.drawRawPoints.count == 0) {
+            self.drawRawPoints = [NSMutableArray arrayWithObject:location];
+            self.drawnPathPoints = [NSMutableArray arrayWithObject:location];
+        } else {
+            [self.drawRawPoints addObject:location];
+            [self.drawnPathPoints addObject:location];
+        }
         self.snappedRoadCoords = @[];
         self.isSnappedToRoad = NO;
         self.lastSnapRequestCount = 0;
-        self.mapHintLabel.text = @"  Paint along roads · two fingers to pan  ";
+        self.mapHintLabel.text = @"  Drag one finger to paint · two fingers to pan  ";
         [self ls_updateDrawOverlay];
+        [LSPlusHaptics impactLight];
         return;
     }
     if (gesture.state == UIGestureRecognizerStateChanged) {
@@ -703,8 +712,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     }
     if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled) {
         [self ls_requestRoadSnapForStroke];
-        self.mapHintLabel.text = @"  Tap the map to draw · Undo or Done  ";
-        [LSPlusHaptics impactLight];
+        self.mapHintLabel.text = @"  Drag one finger to paint · two fingers to pan · Undo or Done  ";
     }
 }
 
@@ -750,7 +758,9 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 
 - (void)ls_handleRouteMapTap:(CLLocationCoordinate2D)coordinate {
     if (self.isDrawingDirectPath) {
-        [self ls_handleDrawMapTap:coordinate];
+        // Taps do not add points in freehand paint mode; drag one finger to draw.
+        self.mapHintLabel.text = @"  Drag one finger to paint · two fingers to pan  ";
+        [LSPlusHaptics selection];
         return;
     }
     if (self.isAwaitingStopPin) {

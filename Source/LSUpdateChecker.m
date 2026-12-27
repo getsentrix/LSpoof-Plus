@@ -1,4 +1,4 @@
-#import "LSUpdateChecker.h"
+﻿#import "LSUpdateChecker.h"
 
 NSString * const LSpoofPlusCurrentVersion = @"2.0.0";
 NSString * const LSpoofPlusGitHubReleasesURL = @"https://github.com/getsentrix/LSpoof-Plus/releases/latest";

@@ -21,6 +21,7 @@ LocationSpoofer_FILES = \
 	Source/LSPlusUnits.m \
 	Source/LSPlusUI.m \
 	Source/LSPlusMotion.m \
+	Source/LSSchedulePicker.m \
 	Source/LSQuickSlots.m \
 	Source/LSScheduler.m \
 	Source/LSBackup.m \
