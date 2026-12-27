@@ -4,7 +4,7 @@ This is the full list of new features and core changes from the last public vers
 
 - Built on macOS with Xcode's iphoneos SDK, arm64, iOS 14.0+, 16 KB segment alignment, ad-hoc signed.
 - SHA256: `d506ee12b19a14c66b76b00b7eefe195dbdd355c464be4ac429622ae283dc61b`
-- VirusTotal: add link after scanning `LocationSpoofer.dylib` v2.0.0.
+- VirusTotal: https://www.virustotal.com/gui/file-analysis/Y2VkOWZkZWI5NTgzNWRhMTBlOWQ3MTM3YjEyOGY3NWM6MTc5ODMzMTY5Mg==
 
 ---
 

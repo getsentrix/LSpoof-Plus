@@ -8,7 +8,7 @@
 
 <p align="center">
   GPS location spoofer for sideloaded iOS apps. Supports Life360. <strong>Dylib Tweak File</strong><br>
-  <sub>SHA256: <code>d506ee12b19a14c66b76b00b7eefe195dbdd355c464be4ac429622ae283dc61b</code> &bull; VirusTotal: <code>add link after scanning LocationSpoofer.dylib v2.0.0</code></sub>
+  <sub>SHA256: <code>d506ee12b19a14c66b76b00b7eefe195dbdd355c464be4ac429622ae283dc61b</code> &bull; <a href="https://www.virustotal.com/gui/file-analysis/Y2VkOWZkZWI5NTgzNWRhMTBlOWQ3MTM3YjEyOGY3NWM6MTc5ODMzMTY5Mg==">VirusTotal</a></sub>
 </p>
 
 <p align="center">
