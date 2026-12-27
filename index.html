@@ -574,7 +574,7 @@
             <a href="#" class="flex items-center gap-2.5 min-h-[44px]">
                 <img src="assets/icon.png" alt="LSpoof+" onerror="this.style.display='none'" class="w-6 h-6 rounded-md border border-hairline">
                 <span class="font-semibold text-sm tracking-tight text-white">LSpoof+</span>
-                <span class="text-xs font-mono text-neutral-500">v1.2.10</span>
+                <span class="text-xs font-mono text-neutral-500">v2.0.0</span>
             </a>
 
             <div class="flex items-center gap-2 sm:gap-5">
@@ -609,7 +609,7 @@
             </h1>
 
             <p class="text-sm sm:text-base text-neutral-400 max-w-xl leading-relaxed">
-                Works with LiveContainer, TrollStore, and Sideloadly. Hold three fingers on your screen to drop a pin, walk or drive along a route, and add natural GPS movement—no computer needed.
+                Works with LiveContainer, TrollStore, and Sideloadly. Tap the floating button or hold three fingers on your screen to drop a pin, follow a multi-stop route, draw your own path, and add natural GPS movement—no computer needed.
             </p>
 
             <div class="pt-2 flex flex-wrap items-center gap-3">
@@ -628,11 +628,12 @@
             <div class="pt-1 flex flex-wrap items-center gap-4 text-xs font-mono text-neutral-500">
                 <span>MIT License</span>
                 <span>&bull;</span>
-                <a href="https://www.virustotal.com/gui/file/bd5ee52e47f3a37f5c686f6bab6f31a1d9e38b683cc7b5fd3af40f33b271db45" target="_blank" rel="noreferrer" class="hover:text-neutral-300 underline underline-offset-4">
-                    VirusTotal Clean (0/62)
+                <!-- TODO: replace VT_HASH_PLACEHOLDER with the VirusTotal SHA256 of the v2.0.0 LocationSpoofer.dylib after scanning -->
+                <a href="https://www.virustotal.com/gui/file/VT_HASH_PLACEHOLDER/detection" target="_blank" rel="noreferrer" class="hover:text-neutral-300 underline underline-offset-4">
+                    VirusTotal (add link after scan)
                 </a>
                 <span>&bull;</span>
-                <span>iOS 15 – 18+</span>
+                <span>iOS 14+</span>
             </div>
         </section>
 
@@ -753,11 +754,11 @@
                                         <div class="sim-card sim-divider bg-[#1B1C20] border border-[#2A2B30] rounded-xl divide-y divide-white/5">
                                             <div class="px-3 py-2 flex items-center justify-between">
                                                 <span class="text-xs sim-text-main">Latitude</span>
-                                                <input id="demoLat" value="37.774900" readonly class="sim-well w-28 text-right font-mono text-[11px] bg-[#0D0E11] border border-white/5 rounded px-2 py-1 text-neutral-200 outline-none tabular">
+                                                <input id="demoLat" value="40.712800" readonly class="sim-well w-28 text-right font-mono text-[11px] bg-[#0D0E11] border border-white/5 rounded px-2 py-1 text-neutral-200 outline-none tabular">
                                             </div>
                                             <div class="px-3 py-2 flex items-center justify-between">
                                                 <span class="text-xs sim-text-main">Longitude</span>
-                                                <input id="demoLon" value="-122.419400" readonly class="sim-well w-28 text-right font-mono text-[11px] bg-[#0D0E11] border border-white/5 rounded px-2 py-1 text-neutral-200 outline-none tabular">
+                                                <input id="demoLon" value="-74.006000" readonly class="sim-well w-28 text-right font-mono text-[11px] bg-[#0D0E11] border border-white/5 rounded px-2 py-1 text-neutral-200 outline-none tabular">
                                             </div>
                                         </div>
 
@@ -826,7 +827,7 @@
                                                 </button>
                                                 <button type="button" onclick="setDemoSpeed(2, event)" class="w-full text-left px-3 py-2 text-xs hover:bg-white/5 flex items-center justify-between min-h-[38px]">
                                                     <span class="sim-text-main">Drive</span>
-                                                    <span class="font-mono text-[10px] text-neutral-400 sim-text-muted">60 km/h</span>
+                                                    <span class="font-mono text-[10px] text-neutral-400 sim-text-muted">50 km/h</span>
                                                 </button>
                                             </div>
                                         </div>
@@ -892,11 +893,11 @@
                         <div class="border border-hairline rounded-lg divide-y divide-hairline bg-canvas">
                             <div class="feature-item btn-tactile active-item p-4 cursor-pointer transition-colors duration-150 bg-elevated/60" onclick="selectFeatureItem(0)">
                                 <div class="flex items-center justify-between mb-1">
-                                    <h3 class="text-sm font-semibold text-white">1. Turn on or off anytime</h3>
+                                    <h3 class="text-sm font-semibold text-white">1. One switch controls everything</h3>
                                     <span class="font-mono text-[10px] text-iosBlue">TRY IT</span>
                                 </div>
                                 <p class="text-xs text-neutral-400 leading-relaxed">
-                                    Flip the switch to spoof your location, or turn it off to go right back to your real GPS without restarting the app.
+                                    Turn Spoofing on in the Location tab to change your GPS, or turn it off to go right back to your real GPS without restarting the app. Routes, joystick, and schedules all follow this switch.
                                 </p>
                             </div>
 
@@ -906,7 +907,7 @@
                                     <span class="font-mono text-[10px] text-neutral-500">TRY IT</span>
                                 </div>
                                 <p class="text-xs text-neutral-400 leading-relaxed">
-                                    Drop a pin anywhere in the world, drag it directly on the map, or pick a city from search.
+                                    Drop a pin anywhere in the world, drag it directly on the map, paste a map link or coordinates, or search for a place.
                                 </p>
                             </div>
 
@@ -916,27 +917,27 @@
                                     <span class="font-mono text-[10px] text-neutral-500">TRY IT</span>
                                 </div>
                                 <p class="text-xs text-neutral-400 leading-relaxed">
-                                    Adds small, natural movement (5m to 150m) around your pin so your location doesn't look frozen in one exact spot.
+                                    Pick a radius from 5m to 150m and a pattern: still, natural drift, orbit, or patrol. Your location doesn't look frozen in one exact spot.
                                 </p>
                             </div>
 
                             <div class="feature-item btn-tactile p-4 cursor-pointer hover:bg-elevated/40 transition-colors duration-150" onclick="selectFeatureItem(3)">
                                 <div class="flex items-center justify-between mb-1">
-                                    <h3 class="text-sm font-semibold text-white">4. Walk, bike, or drive a route</h3>
+                                    <h3 class="text-sm font-semibold text-white">4. Multi-stop routes, drawing, and real roads</h3>
                                     <span class="font-mono text-[10px] text-neutral-500">TRY IT</span>
                                 </div>
                                 <p class="text-xs text-neutral-400 leading-relaxed">
-                                    Pick a start and end point and move smoothly along real roads at walking (5 km/h), biking (15 km/h), or driving (60 km/h) speed.
+                                    Add up to 10 stops with waits and place types, follow Apple Maps directions, look up real speed limits and traffic lights, or paint your own path with road snapping.
                                 </p>
                             </div>
 
                             <div class="feature-item btn-tactile p-4 cursor-pointer hover:bg-elevated/40 transition-colors duration-150" onclick="selectFeatureItem(4)">
                                 <div class="flex items-center justify-between mb-1">
-                                    <h3 class="text-sm font-semibold text-white">5. Save your favorite spots</h3>
+                                    <h3 class="text-sm font-semibold text-white">5. Save places, routes, and backups</h3>
                                     <span class="font-mono text-[10px] text-neutral-500">TRY IT</span>
                                 </div>
                                 <p class="text-xs text-neutral-400 leading-relaxed">
-                                    Bookmark places you use often so you can jump back to them in one tap.
+                                    Bookmark places with their own drift radius, reopen saved routes, import or export GPX / TCX / FIT, and back everything up to a file or clipboard.
                                 </p>
                             </div>
                         </div>
@@ -966,9 +967,9 @@
 
             <div class="py-8 md:pl-6 space-y-2">
                 <div class="font-mono text-xs text-neutral-500">03</div>
-                <h2 class="font-semibold text-sm text-white">No floating buttons on screen</h2>
+                <h2 class="font-semibold text-sm text-white">Floating button you can hide</h2>
                 <p class="text-xs text-neutral-400 leading-relaxed">
-                    Stays out of your way until you need it. Hold three fingers anywhere on the screen for less than a second to open it.
+                    Tap the status button to open the menu, drag or tuck it into a screen edge, or turn it off and hold three fingers anywhere for 0.8 seconds instead.
                 </p>
             </div>
         </section>
@@ -1022,9 +1023,9 @@
                 <div class="flex items-start gap-4">
                     <span class="font-mono text-xs text-neutral-500 pt-0.5">03</span>
                     <div class="space-y-1">
-                        <h3 class="text-sm font-medium text-white">Hold three fingers to open</h3>
+                        <h3 class="text-sm font-medium text-white">Open the menu and turn Spoofing on</h3>
                         <p class="text-xs text-neutral-400 leading-relaxed">
-                            Open your app, press and hold three fingers anywhere on the screen for 0.8 seconds, choose your location, and tap <span class="text-white font-medium">Save Settings</span>.
+                            Open your app, tap the floating status button (or hold three fingers anywhere for 0.8 seconds), turn on <span class="text-white font-medium">Spoofing</span>, choose your location, and tap <span class="text-white font-medium">Save Settings</span>.
                         </p>
                     </div>
                 </div>
@@ -1072,7 +1073,7 @@
                     <div class="faq-body">
                         <div class="faq-inner">
                             <p class="pb-3 text-xs text-neutral-400 leading-relaxed pr-6">
-                                Tap the <span class="text-neutral-200">&times;</span> button in the top-right corner to hide it. Whenever you want it back, hold three fingers anywhere on the screen for 0.8 seconds.
+                                Tap the <span class="text-neutral-200">&times;</span> button in the top-right corner or pull the sheet down to hide it. Hold three fingers anywhere for 0.8 seconds to bring it back. You can also turn off the floating button under Location → Preferences.
                             </p>
                         </div>
                     </div>
@@ -1091,7 +1092,8 @@
             <div class="flex items-center gap-5 font-mono text-[11px]">
                 <a href="https://github.com/getsentrix/LSpoof-Plus" target="_blank" rel="noreferrer" class="inline-flex items-center min-h-[44px] hover:text-white transition-colors">GitHub</a>
                 <a href="https://github.com/getsentrix/LSpoof-Plus/releases/latest" target="_blank" rel="noreferrer" class="inline-flex items-center min-h-[44px] hover:text-white transition-colors">Releases</a>
-                <a href="https://www.virustotal.com/gui/file/bd5ee52e47f3a37f5c686f6bab6f31a1d9e38b683cc7b5fd3af40f33b271db45" target="_blank" rel="noreferrer" class="inline-flex items-center min-h-[44px] hover:text-white transition-colors">VirusTotal</a>
+                <!-- TODO: replace VT_HASH_PLACEHOLDER with the VirusTotal SHA256 of the v2.0.0 LocationSpoofer.dylib after scanning -->
+                <a href="https://www.virustotal.com/gui/file/VT_HASH_PLACEHOLDER/detection" target="_blank" rel="noreferrer" class="inline-flex items-center min-h-[44px] hover:text-white transition-colors">VirusTotal</a>
             </div>
         </div>
     </footer>
@@ -1443,7 +1445,7 @@
         const speedProfiles = [
             { name: 'Walk (5 km/h)', interval: 110 },
             { name: 'Bike (15 km/h)', interval: 70 },
-            { name: 'Drive (60 km/h)', interval: 35 }
+            { name: 'Drive (50 km/h)', interval: 35 }
         ];
         let currentSpeedIdx = 1;
 

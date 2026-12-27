@@ -5,17 +5,43 @@
 #import "PersistenceManager.h"
 #import "RouteSimulator.h"
 #import "LSUpdateChecker.h"
+#import "LSPlusActions.h"
+#import "LSPlusUI.h"
+#import "LSPlusMotion.h"
+#import "LSPlusUnits.h"
+#import "LSQuickSlots.h"
+#import "LSScheduler.h"
+#import "LSTrackIO.h"
+#import "BookmarksManager.h"
+#import "LSCrashGuard.h"
 
 #import <CoreLocation/CoreLocation.h>
 #import <MapKit/MapKit.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 
-static const CGFloat kLSCornerRadius = 16.0;
+static const CGFloat kLSCornerRadius = 20.0;
 static const CGFloat kLSHorizontalInset = 16.0;
 static const CGFloat kLSSuggestionRowHeight = 48.0;
 static const CGFloat kLSSuggestionMaxHeight = 200.0;
-static const CGFloat kLSMapHeight = 220.0;
+static const CGFloat kLSMapHeight = 246.0;
+
+typedef NS_ENUM(NSInteger, LSLocationSection) {
+    LSLocationSectionStatus = 0,
+    LSLocationSectionPreview,
+    LSLocationSectionCoordinates,
+    LSLocationSectionHeading,
+    LSLocationSectionDrift,
+    LSLocationSectionPreferences,
+    LSLocationSectionSafety,
+    LSLocationSectionActions,
+    LSLocationSectionCount
+};
 
 @interface MapPickerViewController () <MKMapViewDelegate, UISearchBarDelegate, UITextFieldDelegate, MKLocalSearchCompleterDelegate, UITableViewDataSource, UITableViewDelegate>
+- (void)ls_applyAppearanceIfNeeded;
+- (void)ls_centerMapOnSelectedCoordinate;
+- (void)ls_refreshLocationCellSubtitles;
 @end
 
 @implementation MapPickerViewController
@@ -25,12 +51,11 @@ static const CGFloat kLSMapHeight = 220.0;
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    self.view.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
-        return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithWhite:0.08 alpha:0.75]
-            : [UIColor colorWithWhite:0.96 alpha:0.75];
-    }];
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.hasSelectedCoordinate = NO;
+    self.pendingRecentGeocodeKeys = [NSMutableSet set];
+    self.bookmarkHeaderCache = [NSMutableDictionary dictionary];
+    self.lastAppliedHeaderWidth = -1.0;
 
     PersistenceManager *store = [PersistenceManager shared];
     if ([store isSpoofingEnabled] || [store hasStoredCoordinate]) {
@@ -78,29 +103,49 @@ static const CGFloat kLSMapHeight = 220.0;
     self.keepLastSpoofSwitch.on = store.keepLastSpoof;
     self.showRealLocationSwitch.on = store.showRealLocation;
     LSAppearancePreference pref = store.appearancePreference;
-    self.themeSegmentedControl.selectedSegmentIndex = (pref == LSAppearancePreferenceLight) ? 1 : ((pref == LSAppearancePreferenceDark) ? 2 : 0);
+    self.themeSegmentedControl.selectedSegmentIndex = store.isEffectiveDarkMode ? 1 : 0;
     self.darkModeSwitch.on = store.isEffectiveDarkMode;
     if (@available(iOS 13.0, *)) {
-        self.overrideUserInterfaceStyle = store.isEffectiveDarkMode ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        if (pref == LSAppearancePreferenceDark) self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        else if (pref == LSAppearancePreferenceLight) self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+        else self.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
     }
     [self refreshNeumorphicColorsForTraitCollection:[self ls_effectiveTraitCollection]];
+    if (@available(iOS 13.0, *)) {
+        self.lastAppliedAppearanceStyle = (NSInteger)[self ls_effectiveTraitCollection].userInterfaceStyle;
+    }
     [self updateHeroStatusCell];
     [self updateDriftRadiusOverlay];
 
     if (@available(iOS 17.0, *)) {
-        SEL regSel = NSSelectorFromString(@"registerForTraitChanges:withAction:");
-        if (regSel && [self respondsToSelector:regSel]) {
-            [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class]] withAction:@selector(ls_handleSystemTraitChange)];
-        }
+        [LSCrashGuard runComponent:@"picker" block:^{
+            SEL regSel = NSSelectorFromString(@"registerForTraitChanges:withAction:");
+            Class styleTrait = NSClassFromString(@"UITraitUserInterfaceStyle");
+            if (styleTrait && regSel && [self respondsToSelector:regSel]) {
+                ((void (*)(id, SEL, NSArray<Class> *, SEL))objc_msgSend)(self, regSel, @[styleTrait], @selector(ls_handleSystemTraitChange));
+            }
+        }];
     }
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ls_keyboardWillShow:) name:UIKeyboardWillShowNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ls_keyboardWillHide:) name:UIKeyboardWillHideNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ls_reloadVisibleTable) name:LSPlusStateDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ls_reloadVisibleTable) name:LSQuickSlotsDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ls_reloadVisibleTable) name:LSSchedulerDidChangeNotification object:nil];
+}
+
+- (void)ls_applyAppearanceIfNeeded {
+    UITraitCollection *tc = [self ls_effectiveTraitCollection];
+    NSInteger style = 0;
+    if (@available(iOS 13.0, *)) style = (NSInteger)tc.userInterfaceStyle;
+    if (style == self.lastAppliedAppearanceStyle) return;
+    self.lastAppliedAppearanceStyle = style;
+    [self refreshNeumorphicColorsForTraitCollection:tc];
+    [self.tableView reloadData];
 }
 
 - (void)ls_handleSystemTraitChange {
-    [self refreshNeumorphicColorsForTraitCollection:[self ls_effectiveTraitCollection]];
-    [self.tableView reloadData];
+    [self ls_applyAppearanceIfNeeded];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -110,10 +155,10 @@ static const CGFloat kLSMapHeight = 220.0;
         [MapPickerViewController updateNeumorphicShadowPathForView:self.mapContainer cornerRadius:kLSCornerRadius];
     }
     if (self.searchBar && self.searchBar.searchTextField.bounds.size.width > 0 && self.searchBar.searchTextField.bounds.size.height > 0) {
-        self.searchBar.searchTextField.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.searchBar.searchTextField.bounds cornerRadius:10.0].CGPath;
+        [MapPickerViewController updateNeumorphicShadowPathForView:self.searchBar.searchTextField cornerRadius:12.0];
     }
     if (self.applyButton && self.applyButton.bounds.size.width > 0 && self.applyButton.bounds.size.height > 0) {
-        [MapPickerViewController updateNeumorphicShadowPathForView:self.applyButton cornerRadius:16.0];
+        [MapPickerViewController updateNeumorphicShadowPathForView:self.applyButton cornerRadius:18.0];
     }
     if (self.stopButton && self.stopButton.bounds.size.width > 0 && self.stopButton.bounds.size.height > 0) {
         [MapPickerViewController updateNeumorphicShadowPathForView:self.stopButton cornerRadius:14.0];
@@ -127,13 +172,14 @@ static const CGFloat kLSMapHeight = 220.0;
     [super traitCollectionDidChange:previousTraitCollection];
     if (@available(iOS 13.0, *)) {
         if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
-            [self refreshNeumorphicColorsForTraitCollection:[self ls_effectiveTraitCollection]];
-            [self.tableView reloadData];
+            [self ls_applyAppearanceIfNeeded];
         }
     }
 }
 
 - (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [self.playbackRefreshTimer invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     _searchCompleter.delegate = nil;
     _mapView.delegate = nil;
@@ -159,6 +205,10 @@ static const CGFloat kLSMapHeight = 220.0;
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [self ls_stopPlaybackRefreshTimer];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(ls_centerMapOnSelectedCoordinate) object:nil];
+    self.isAwaitingStopPin = NO;
+    [self ls_finishDrawingDirectPath:NO];
     [LSOverlayManager restoreMapPickerSessionState];
 }
 
@@ -197,9 +247,11 @@ static const CGFloat kLSMapHeight = 220.0;
     UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 30.0, 30.0)];
     badge.translatesAutoresizingMaskIntoConstraints = NO;
     badge.backgroundColor = bgColor;
-    badge.layer.cornerRadius = 7.0;
+    UITraitCollection *tc = [self ls_resolvedTraitCollectionForView:badge];
+    badge.layer.cornerRadius = 8.0;
     badge.layer.cornerCurve = kCACornerCurveContinuous;
-    badge.clipsToBounds = YES;
+    badge.layer.borderWidth = 0.5;
+    badge.layer.borderColor = [[self neumorphicHighlightColor] resolvedColorWithTraitCollection:tc].CGColor;
 
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIFontWeightSemibold];
     UIImage *image = [self systemImageNamedWithFallback:symbolName configuration:config];
@@ -219,34 +271,36 @@ static const CGFloat kLSMapHeight = 220.0;
 }
 
 + (UIColor *)neumorphicBaseColor {
-    return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
-        return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithRed:0.09 green:0.09 blue:0.11 alpha:0.95]
-            : [UIColor colorWithRed:0.91 green:0.92 blue:0.95 alpha:0.96];
-    }];
+    // iOS systemGroupedBackground gives an exact native light/dark match.
+    return UIColor.systemGroupedBackgroundColor;
 }
 
 + (UIColor *)neumorphicSurfaceColor {
-    return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
-        return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithRed:0.14 green:0.14 blue:0.17 alpha:1.0]
-            : [UIColor colorWithRed:0.97 green:0.98 blue:1.00 alpha:1.0];
-    }];
+    // iOS secondarySystemGroupedBackground matches insetGrouped cell surfaces.
+    return UIColor.secondarySystemGroupedBackgroundColor;
 }
 
 + (UIColor *)neumorphicHighlightColor {
     return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
         return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
             ? [UIColor colorWithWhite:1.0 alpha:0.08]
-            : [UIColor colorWithWhite:1.0 alpha:0.85];
+            : [UIColor colorWithWhite:0.0 alpha:0.06];
     }];
 }
 
 + (UIColor *)neumorphicShadowColor {
     return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
         return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithWhite:0.0 alpha:0.55]
-            : [UIColor colorWithRed:0.64 green:0.68 blue:0.75 alpha:0.35];
+            ? [UIColor colorWithWhite:0.0 alpha:0.40]
+            : [UIColor colorWithWhite:0.0 alpha:0.10];
+    }];
+}
+
++ (UIColor *)neumorphicHighlightShadowColor {
+    return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
+        return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithWhite:1.0 alpha:0.13]
+            : [UIColor colorWithWhite:1.0 alpha:0.95];
     }];
 }
 
@@ -265,7 +319,10 @@ static const CGFloat kLSMapHeight = 220.0;
     if (@available(iOS 13.0, *)) {
         UIUserInterfaceStyle style = self.overrideUserInterfaceStyle;
         if (style == UIUserInterfaceStyleUnspecified) {
-            style = [[PersistenceManager shared] isEffectiveDarkMode] ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+            style = self.traitCollection.userInterfaceStyle;
+            if (style == UIUserInterfaceStyleUnspecified) {
+                style = [[PersistenceManager shared] isEffectiveDarkMode] ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+            }
         }
         return [UITraitCollection traitCollectionWithUserInterfaceStyle:style];
     }
@@ -275,6 +332,15 @@ static const CGFloat kLSMapHeight = 220.0;
 + (void)applyGroupedCellStyleToCell:(UITableViewCell *)cell traitCollection:(nullable UITraitCollection *)traitCollection {
     if (!cell) return;
     UITraitCollection *tc = traitCollection ?: [self ls_resolvedTraitCollectionForView:cell];
+    BOOL highContrast = NO;
+    if (@available(iOS 13.0, *)) {
+        highContrast = (tc.accessibilityContrast == UIAccessibilityContrastHigh);
+    }
+    UIColor *surface = [[self neumorphicSurfaceColor] resolvedColorWithTraitCollection:tc];
+    NSString *signature = [NSString stringWithFormat:@"%d-%@", highContrast, surface];
+    static char lsGroupedCellStyleKey;
+    if ([objc_getAssociatedObject(cell, &lsGroupedCellStyleKey) isEqualToString:signature]) return;
+    objc_setAssociatedObject(cell, &lsGroupedCellStyleKey, signature, OBJC_ASSOCIATION_COPY_NONATOMIC);
 
     if (cell.layer.sublayers) {
         NSArray<CALayer *> *sublayers = [cell.layer.sublayers copy];
@@ -286,14 +352,15 @@ static const CGFloat kLSMapHeight = 220.0;
     }
     cell.layer.shadowOpacity = 0.0;
     cell.layer.shadowPath = NULL;
-    cell.layer.borderWidth = 0.0;
+    cell.layer.borderWidth = highContrast ? 1.0 : 0.0;
     cell.layer.cornerRadius = 0.0;
     cell.layer.shouldRasterize = NO;
     cell.backgroundColor = UIColor.clearColor;
     cell.contentView.backgroundColor = UIColor.clearColor;
 
     UIBackgroundConfiguration *bgConfig = [UIBackgroundConfiguration listGroupedCellConfiguration];
-    bgConfig.backgroundColor = [[self neumorphicSurfaceColor] resolvedColorWithTraitCollection:tc];
+    bgConfig.cornerRadius = 18.0;
+    bgConfig.backgroundColor = surface;
     bgConfig.strokeColor = UIColor.clearColor;
     bgConfig.strokeWidth = 0.0;
     cell.backgroundConfiguration = bgConfig;
@@ -308,34 +375,21 @@ static const CGFloat kLSMapHeight = 220.0;
     view.layer.borderWidth = 0.5;
     view.layer.borderColor = [[self neumorphicHighlightColor] resolvedColorWithTraitCollection:tc].CGColor;
     view.layer.shadowColor = [[self neumorphicShadowColor] resolvedColorWithTraitCollection:tc].CGColor;
-    view.layer.shadowOffset = CGSizeMake(2.5, 3.5);
+    view.layer.shadowOffset = CGSizeMake(0.0, 2.0);
     view.layer.shadowRadius = 6.0;
     view.layer.shadowOpacity = 1.0;
     view.layer.masksToBounds = NO;
     view.layer.shouldRasterize = NO;
 
-    CALayer *highlightLayer = nil;
+    // One subtle elevation shadow only — no counter-shadow highlight sublayer,
+    // which caused muddy edges and shadow artifacts on appearance changes.
     if (view.layer.sublayers) {
-        for (CALayer *sub in view.layer.sublayers) {
+        for (CALayer *sub in [view.layer.sublayers copy]) {
             if ([sub.name isEqualToString:@"LSNeumorphicHighlight"]) {
-                highlightLayer = sub;
-                break;
+                [sub removeFromSuperlayer];
             }
         }
     }
-    if (!highlightLayer) {
-        highlightLayer = [CALayer layer];
-        highlightLayer.name = @"LSNeumorphicHighlight";
-        highlightLayer.cornerRadius = radius;
-        highlightLayer.cornerCurve = kCACornerCurveContinuous;
-        highlightLayer.shadowOffset = CGSizeMake(-2.0, -2.5);
-        highlightLayer.shadowRadius = 4.5;
-        highlightLayer.shadowOpacity = 0.75;
-        highlightLayer.masksToBounds = NO;
-        highlightLayer.backgroundColor = UIColor.clearColor.CGColor;
-        [view.layer insertSublayer:highlightLayer atIndex:0];
-    }
-    highlightLayer.shadowColor = [[self neumorphicHighlightColor] resolvedColorWithTraitCollection:tc].CGColor;
 
     if (view.bounds.size.width > 0 && view.bounds.size.height > 0) {
         [self updateNeumorphicShadowPathForView:view cornerRadius:radius];
@@ -344,6 +398,12 @@ static const CGFloat kLSMapHeight = 220.0;
 
 + (void)updateNeumorphicShadowPathForView:(UIView *)view cornerRadius:(CGFloat)radius {
     if (!view || view.bounds.size.width <= 0 || view.bounds.size.height <= 0) return;
+    static char lsShadowBoundsKey;
+    NSString *boundsKey = [NSString stringWithFormat:@"%.1fx%.1f@%.1f",
+                           view.bounds.size.width, view.bounds.size.height, radius];
+    if ([objc_getAssociatedObject(view, &lsShadowBoundsKey) isEqualToString:boundsKey]) return;
+    objc_setAssociatedObject(view, &lsShadowBoundsKey, boundsKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
+
     CGPathRef path = [UIBezierPath bezierPathWithRoundedRect:view.bounds cornerRadius:radius].CGPath;
     view.layer.shadowPath = path;
 
@@ -392,7 +452,7 @@ static const CGFloat kLSMapHeight = 220.0;
         ? [UIColor colorWithRed:0.06 green:0.06 blue:0.08 alpha:0.95]
         : [UIColor colorWithRed:0.89 green:0.91 blue:0.94 alpha:0.95];
     field.textColor = [UIColor.labelColor resolvedColorWithTraitCollection:tc];
-    field.layer.cornerRadius = 10.0;
+    field.layer.cornerRadius = 12.0;
     field.layer.cornerCurve = kCACornerCurveContinuous;
     field.layer.borderWidth = 0.5;
     field.layer.borderColor = (isDark
@@ -464,6 +524,22 @@ static const NSInteger kLSButtonLabelTag = 9903;
     ]];
 }
 
++ (void)updateActionButton:(UIButton *)button
+                     title:(NSString *)title
+                symbolName:(NSString *)symbolName {
+    if (!button) return;
+    button.accessibilityLabel = title;
+    UILabel *lbl = (UILabel *)[button viewWithTag:kLSButtonLabelTag];
+    if ([lbl isKindOfClass:[UILabel class]]) lbl.text = title;
+    if (symbolName.length > 0) {
+        UIImageView *iv = (UIImageView *)[button viewWithTag:kLSButtonIconTag];
+        if ([iv isKindOfClass:[UIImageView class]]) {
+            UIImage *img = [self systemImageNamedWithFallback:symbolName configuration:nil];
+            iv.image = [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        }
+    }
+}
+
 + (void)refreshActionButton:(UIButton *)button
             foregroundColor:(UIColor *)fgColor
             traitCollection:(nullable UITraitCollection *)traitCollection {
@@ -498,34 +574,22 @@ static const NSInteger kLSButtonLabelTag = 9903;
     button.layer.shadowOpacity = 1.0;
     button.layer.masksToBounds = NO;
     button.layer.shouldRasterize = NO;
-    if (button.bounds.size.width > 0 && button.bounds.size.height > 0) {
-        button.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:button.bounds cornerRadius:radius].CGPath;
-    }
+    [self updateNeumorphicShadowPathForView:button cornerRadius:radius];
 }
 
 - (void)handleButtonTouchDown:(UIButton *)sender {
     if (!sender) return;
-    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [haptic impactOccurred];
-    NSTimeInterval duration = UIAccessibilityIsReduceMotionEnabled() ? 0.05 : 0.09;
-    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionAllowUserInteraction animations:^{
-        if (!UIAccessibilityIsReduceMotionEnabled()) {
-            sender.transform = CGAffineTransformMakeScale(0.985, 0.955);
-        }
-        sender.layer.shadowOpacity = 0.20;
+    [LSPlusHaptics impactSoft];
+    [LSPlusMotion animateRole:LSMotionRolePressIn animations:^{
+        CGFloat scale = [LSPlusMotion scaleForRole:LSMotionRolePressIn];
+        sender.transform = CGAffineTransformMakeScale(scale, scale);
+        sender.layer.shadowOpacity = 0.16;
     } completion:nil];
 }
 
 - (void)handleButtonTouchUp:(UIButton *)sender {
     if (!sender) return;
-    if (UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:0.08 delay:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-            sender.transform = CGAffineTransformIdentity;
-            sender.layer.shadowOpacity = 1.0;
-        } completion:nil];
-        return;
-    }
-    [UIView animateWithDuration:0.24 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.7 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
+    [LSPlusMotion animateRole:LSMotionRolePressOut animations:^{
         sender.transform = CGAffineTransformIdentity;
         sender.layer.shadowOpacity = 1.0;
     } completion:nil];
@@ -617,15 +681,15 @@ static const NSInteger kLSButtonLabelTag = 9903;
     if (self.applyButton) {
         self.applyButton.backgroundColor = [UIColor.systemBlueColor resolvedColorWithTraitCollection:tc];
         self.applyButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
-        self.applyButton.layer.shadowColor = [UIColor colorWithRed:0.02 green:0.25 blue:0.65 alpha:0.45].CGColor;
+        self.applyButton.layer.shadowColor = [UIColor colorWithRed:0.02 green:0.25 blue:0.65 alpha:0.25].CGColor;
         [MapPickerViewController refreshActionButton:self.applyButton foregroundColor:UIColor.whiteColor traitCollection:tc];
-        [MapPickerViewController updateNeumorphicShadowPathForView:self.applyButton cornerRadius:16.0];
+        [MapPickerViewController updateNeumorphicShadowPathForView:self.applyButton cornerRadius:18.0];
     }
     if (self.stopButton) {
         UIColor *red = [UIColor.systemRedColor resolvedColorWithTraitCollection:tc];
         self.stopButton.backgroundColor = [red colorWithAlphaComponent:0.14];
         self.stopButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.20].CGColor;
-        self.stopButton.layer.shadowColor = [UIColor colorWithRed:0.65 green:0.0 blue:0.0 alpha:0.35].CGColor;
+        self.stopButton.layer.shadowColor = [UIColor colorWithRed:0.65 green:0.0 blue:0.0 alpha:0.18].CGColor;
         [MapPickerViewController refreshActionButton:self.stopButton foregroundColor:UIColor.systemRedColor traitCollection:tc];
         [MapPickerViewController updateNeumorphicShadowPathForView:self.stopButton cornerRadius:14.0];
     }
@@ -652,22 +716,81 @@ static const NSInteger kLSButtonLabelTag = 9903;
     [self ls_refreshBookmarksNeumorphicStylesForTraitCollection:tc];
 }
 
+- (void)ls_reloadVisibleTable {
+    // Coalesce notification bursts to one pass per runloop and update only the
+    // rows whose content can change, instead of tearing down the whole table.
+    if (self.lsStateRefreshPending) return;
+    self.lsStateRefreshPending = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.lsStateRefreshPending = NO;
+        [strongSelf ls_refreshVisibleState];
+    });
+}
+
+- (void)ls_refreshVisibleState {
+    if (!self.isViewLoaded || !self.tableView.window) return;
+
+    BOOL simulating = [LSRouteSimulator shared].isSimulating;
+    [self refreshStatusPill];
+    [self ls_refreshLocationCellSubtitles];
+
+    if (self.panelTab == LSMapPickerPanelTabSaved) {
+        [self.tableView reloadData];
+    } else if (self.panelTab == LSMapPickerPanelTabRoute ||
+               self.coordinateMode == LSMapPickerCoordinateModeRoute) {
+        [self ls_updateRoutePlaybackCell];
+        [self ls_updateRouteWaypointLabels];
+        NSInteger toolRows = [self ls_routeToolsRowCount];
+        if (simulating != self.lastSimulatingState || toolRows != self.lastRouteToolsRowCount) {
+            self.lastSimulatingState = simulating;
+            self.lastRouteToolsRowCount = toolRows;
+            [self.tableView reloadData];
+        } else {
+            NSMutableArray<NSIndexPath *> *visible = [NSMutableArray array];
+            for (NSIndexPath *path in [self.tableView indexPathsForVisibleRows]) {
+                if (path.section == LSPlusRouteSectionControls ||
+                    path.section == LSPlusRouteSectionTools) {
+                    [visible addObject:path];
+                }
+            }
+            if (visible.count) {
+                [self.tableView reloadRowsAtIndexPaths:visible withRowAnimation:UITableViewRowAnimationNone];
+            }
+        }
+    } else {
+        NSMutableArray<NSIndexPath *> *visible = [NSMutableArray array];
+        for (NSIndexPath *path in [self.tableView indexPathsForVisibleRows]) {
+            UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:path];
+            if (cell == self.wanderPatternCell || cell == self.unitsCell ||
+                cell == self.showRealLocationCell || cell == self.safeZoneCell ||
+                cell == self.safeZoneRadiusCell || cell == self.scheduleLocationCell ||
+                cell == self.applyButtonCell || cell == self.stopButtonCell ||
+                cell == self.cancelButtonCell || cell == self.heroStatusCell) {
+                [visible addObject:path];
+            }
+        }
+        if (visible.count) {
+            [self.tableView reloadRowsAtIndexPaths:visible withRowAnimation:UITableViewRowAnimationNone];
+        }
+    }
+    self.lastSimulatingState = simulating;
+}
+
+- (void)ls_playTaptic:(UIImpactFeedbackStyle)style {
+    if (style == UIImpactFeedbackStyleHeavy || style == UIImpactFeedbackStyleMedium) {
+        [LSPlusHaptics impactMedium];
+    } else {
+        [LSPlusHaptics impactLight];
+    }
+}
+
 #pragma mark - Interface Setup
 
 - (void)buildInterface {
     self.view.backgroundColor = [MapPickerViewController neumorphicBaseColor];
-
-    UIBlurEffect *blurEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
-    UIVisualEffectView *backdropBlurView = [[UIVisualEffectView alloc] initWithEffect:blurEffect];
-    backdropBlurView.translatesAutoresizingMaskIntoConstraints = NO;
-    backdropBlurView.userInteractionEnabled = NO;
-    [self.view insertSubview:backdropBlurView atIndex:0];
-    [NSLayoutConstraint activateConstraints:@[
-        [backdropBlurView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [backdropBlurView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [backdropBlurView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [backdropBlurView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
-    ]];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -676,7 +799,11 @@ static const NSInteger kLSButtonLabelTag = 9903;
     self.tableView.delegate = self;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.showsVerticalScrollIndicator = YES;
-    self.tableView.delaysContentTouches = NO;
+    // Native scroll-vs-touch arbitration (matches UIKit's default table behavior).
+    self.tableView.delaysContentTouches = YES;
+    self.tableView.clipsToBounds = YES;
+    self.tableView.contentInset = UIEdgeInsetsMake(0.0, 0.0, 28.0, 0.0);
+
     [self.view addSubview:self.tableView];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -860,7 +987,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
             ? [UIColor colorWithWhite:0.12 alpha:0.95]
             : [UIColor colorWithWhite:1.0 alpha:0.95];
     }];
-    self.suggestionsPanel.layer.cornerRadius = 14.0;
+    self.suggestionsPanel.layer.cornerRadius = 16.0;
     self.suggestionsPanel.layer.cornerCurve = kCACornerCurveContinuous;
     self.suggestionsPanel.clipsToBounds = YES;
     self.suggestionsPanel.layer.borderWidth = 0.5;
@@ -880,7 +1007,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     [self.suggestionsTableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"LSSearchSuggestionCell"];
     [self.suggestionsPanel addSubview:self.suggestionsTableView];
 
-    // Unified 3-Mode Segment: [Location | Route | Saved]
+    // Three tabs: Location, Route, Saved
     self.panelTabSegment = [[UISegmentedControl alloc] initWithItems:@[@"Location", @"Route", @"Saved"]];
     self.panelTabSegment.translatesAutoresizingMaskIntoConstraints = NO;
     self.panelTabSegment.selectedSegmentIndex = 0;
@@ -895,7 +1022,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
             ? [UIColor colorWithRed:0.20 green:0.20 blue:0.24 alpha:1.0]
             : [UIColor colorWithWhite:1.0 alpha:0.98];
     }];
-    self.panelTabSegment.layer.cornerRadius = 10.0;
+    self.panelTabSegment.layer.cornerRadius = 12.0;
     self.panelTabSegment.layer.cornerCurve = kCACornerCurveContinuous;
     self.panelTabSegment.layer.borderWidth = 0.5;
     self.panelTabSegment.layer.borderColor = [MapPickerViewController neumorphicHighlightColor].CGColor;
@@ -1008,6 +1135,21 @@ static const NSInteger kLSButtonLabelTag = 9903;
     if (width <= 0) width = self.view.bounds.size.width;
     if (width <= 0) return;
 
+    NSString *signature = [NSString stringWithFormat:@"%.1f-%.1f-%.1f-%.1f-%.1f-%d-%ld-%ld",
+                           width,
+                           self.suggestionsHeightConstraint.constant,
+                           self.searchBarHeightConstraint.constant,
+                           self.searchBarBottomConstraint.constant,
+                           self.mapHeightConstraint.constant,
+                           self.searchBar.hidden,
+                           (long)self.panelTab,
+                           (long)self.coordinateMode];
+    if ([signature isEqualToString:self.lastHeaderLayoutSignature] &&
+        fabs(header.frame.size.width - width) < 0.5) {
+        return;
+    }
+    self.lastHeaderLayoutSignature = signature;
+
     CGRect frame = header.frame;
     frame.size.width = width;
     header.frame = frame;
@@ -1028,11 +1170,11 @@ static const NSInteger kLSButtonLabelTag = 9903;
 
 - (void)buildControls {
     // Latitude text field
-    self.latitudeField = [self ls_createInputTextFieldWithPlaceholder:@"e.g. 37.774900"];
+    self.latitudeField = [self ls_createInputTextFieldWithPlaceholder:@"Latitude (-90 to 90)"];
     [self.latitudeField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
 
     // Longitude text field
-    self.longitudeField = [self ls_createInputTextFieldWithPlaceholder:@"e.g. -122.419400"];
+    self.longitudeField = [self ls_createInputTextFieldWithPlaceholder:@"Longitude (-180 to 180)"];
     [self.longitudeField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
 
     // Altitude text field
@@ -1088,7 +1230,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
                                                baseColor:UIColor.systemBlueColor
                                           highlightColor:[UIColor colorWithWhite:1.0 alpha:0.35]
                                              shadowColor:[UIColor colorWithRed:0.02 green:0.25 blue:0.65 alpha:0.45]
-                                            cornerRadius:16.0];
+                                            cornerRadius:18.0];
     [self.applyButton addTarget:self action:@selector(handleApply) forControlEvents:UIControlEventTouchUpInside];
     [self.applyButton addTarget:self action:@selector(handleButtonTouchDown:) forControlEvents:UIControlEventTouchDown];
     [self.applyButton addTarget:self action:@selector(handleButtonTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
@@ -1158,7 +1300,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
 
     self.heroStatusDot = [[UIView alloc] init];
     self.heroStatusDot.translatesAutoresizingMaskIntoConstraints = NO;
-    self.heroStatusDot.layer.cornerRadius = 7.0;
+    self.heroStatusDot.layer.cornerRadius = 9.0;
     self.heroStatusDot.backgroundColor = UIColor.systemOrangeColor;
     [self.heroStatusCell.contentView addSubview:self.heroStatusDot];
 
@@ -1314,7 +1456,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     self.fluctuationCell = [self ls_createToggleCellWithBadgeSymbol:@"waveform.path"
                                                          badgeColor:UIColor.systemPurpleColor
                                                               title:@"Location Fluctuation"
-                                                            subtitle:@"Adds subtle randomized GPS drift"
+                                                            subtitle:@"Turn on movement inside the drift radius"
                                                              control:self.fluctuationSwitch];
 
     self.fluctuationRadiusCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -1367,8 +1509,8 @@ static const NSInteger kLSButtonLabelTag = 9903;
                                                                 subtitle:@"Display native GPS blue dot on map"
                                                                  control:self.showRealLocationSwitch];
 
-    // 3-way Theme Selection (System / Light / Dark)
-    self.themeSegmentedControl = [[UISegmentedControl alloc] initWithItems:@[@"System", @"Light", @"Dark"]];
+    // Light / Dark appearance selection
+    self.themeSegmentedControl = [[UISegmentedControl alloc] initWithItems:@[@"Light", @"Dark"]];
     self.themeSegmentedControl.translatesAutoresizingMaskIntoConstraints = NO;
     self.themeSegmentedControl.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
         return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
@@ -1433,6 +1575,65 @@ static const NSInteger kLSButtonLabelTag = 9903;
     self.darkModeSwitch.on = [[PersistenceManager shared] isEffectiveDarkMode];
     [self.darkModeSwitch addTarget:self action:@selector(handleDarkModeToggled:) forControlEvents:UIControlEventValueChanged];
     self.darkModeCell = self.themeSelectionCell;
+
+    // GPS Drift pattern, Preferences and Safety rows (grouped by what they affect)
+    self.wanderPatternCell = [self ls_createMenuCellWithTitle:@"Drift Pattern"
+                                                    subtitle:@"Natural drift"
+                                                  symbolName:@"dpad"
+                                                   tintColor:UIColor.systemPurpleColor];
+    self.unitsCell = [self ls_createMenuCellWithTitle:@"Units"
+                                            subtitle:@"Automatic"
+                                          symbolName:@"ruler"
+                                           tintColor:UIColor.systemTealColor];
+    self.scheduleLocationCell = [self ls_createMenuCellWithTitle:@"Schedule Location"
+                                                       subtitle:@"Start later, stop at a time, or repeat daily"
+                                                     symbolName:@"clock.fill"
+                                                      tintColor:UIColor.systemBlueColor];
+    self.joystickCell = [self ls_createMenuCellWithTitle:@"Move by Hand"
+                                               subtitle:@"Joystick or game controller"
+                                             symbolName:@"gamepad.fill"
+                                              tintColor:UIColor.systemPurpleColor];
+
+    self.floatingButtonSwitch = [[UISwitch alloc] init];
+    self.floatingButtonSwitch.on = [PersistenceManager shared].showFloatingButton;
+    [self.floatingButtonSwitch addTarget:self action:@selector(handleFloatingButtonToggled:) forControlEvents:UIControlEventValueChanged];
+    self.floatingButtonCell = [self ls_createToggleCellWithBadgeSymbol:@"circle.circle.fill"
+                                                          badgeColor:UIColor.systemIndigoColor
+                                                               title:@"Floating Button"
+                                                            subtitle:@"Drag, tuck, or hold for quick actions"
+                                                             control:self.floatingButtonSwitch];
+
+    self.autoReturnSwitch = [[UISwitch alloc] init];
+    self.autoReturnSwitch.on = [LSQuickSlots shared].autoReturnEnabled;
+    [self.autoReturnSwitch addTarget:self action:@selector(handleAutoReturnToggled:) forControlEvents:UIControlEventValueChanged];
+    self.autoReturnCell = [self ls_createToggleCellWithBadgeSymbol:@"shield.checkered"
+                                                       badgeColor:UIColor.systemGreenColor
+                                                            title:@"Disable Spoofing Near Safe Zone"
+                                                         subtitle:@"Turn spoofing off inside your safe zone"
+                                                          control:self.autoReturnSwitch];
+
+    self.safeZoneCell = [LSPlusUI listCellWithTitle:@"Safe Zone Location"
+                                           subtitle:@"Set your real location or a saved bookmark"
+                                         symbolName:@"location.circle"
+                                          tintColor:UIColor.systemBlueColor
+                                     accessoryView:nil
+                                         disclosure:YES];
+
+    self.safeZoneRadiusCell = [LSPlusUI listCellWithTitle:@"Safe Zone Radius"
+                                                subtitle:@"150 m"
+                                              symbolName:@"circle.dashed"
+                                               tintColor:UIColor.systemTealColor
+                                          accessoryView:nil
+                                              disclosure:YES];
+
+    self.autoReturnBackgroundSwitch = [[UISwitch alloc] init];
+    self.autoReturnBackgroundSwitch.on = [LSQuickSlots shared].autoReturnOnBackground;
+    [self.autoReturnBackgroundSwitch addTarget:self action:@selector(handleAutoReturnBackgroundToggled:) forControlEvents:UIControlEventValueChanged];
+    self.autoReturnBackgroundCell = [self ls_createToggleCellWithBadgeSymbol:@"app.badge"
+                                                                badgeColor:UIColor.systemOrangeColor
+                                                                     title:@"Disable When App Backgrounds"
+                                                                  subtitle:@"Also turn spoofing off when leaving the app"
+                                                                   control:self.autoReturnBackgroundSwitch];
 
     // 5: Action Button Cells (Apply/Update Location)
     self.applyButtonCell = [self ls_createButtonCellWithView:self.applyButton];
@@ -1531,14 +1732,16 @@ static const NSInteger kLSButtonLabelTag = 9903;
     cell.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.separatorInset = UIEdgeInsetsMake(0.0, 10000.0, 0.0, 0.0);
+    cell.clipsToBounds = NO;
+    cell.contentView.clipsToBounds = NO;
 
     [buttonView removeFromSuperview];
     [cell.contentView addSubview:buttonView];
     [NSLayoutConstraint activateConstraints:@[
         [buttonView.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:4.0],
         [buttonView.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-4.0],
-        [buttonView.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:12.0],
-        [buttonView.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-16.0],
+        [buttonView.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:11.0],
+        [buttonView.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-17.0],
         [buttonView.heightAnchor constraintEqualToConstant:52.0]
     ]];
     return cell;
@@ -1635,10 +1838,9 @@ static const NSInteger kLSButtonLabelTag = 9903;
     if (animated && self.pinAnnotation) {
         MKAnnotationView *pinView = [self.mapView viewForAnnotation:self.pinAnnotation];
         if (pinView) {
-            pinView.transform = CGAffineTransformMakeTranslation(0, -28.0);
-            pinView.alpha = 0.5;
-            [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.58 initialSpringVelocity:0.8 options:UIViewAnimationOptionCurveEaseOut animations:^{
-                pinView.transform = CGAffineTransformIdentity;
+            // Never touch MKAnnotationView.transform: MapKit owns it for positioning.
+            pinView.alpha = 0.25;
+            [LSPlusMotion animateRole:LSMotionRoleEmphasis animations:^{
                 pinView.alpha = 1.0;
             } completion:nil];
         }
@@ -1653,10 +1855,26 @@ static const NSInteger kLSButtonLabelTag = 9903;
     self.pinAnnotation.coordinate = self.selectedCoordinate;
 
     if (!MKMapRectContainsPoint(self.mapView.visibleMapRect, MKMapPointForCoordinate(self.selectedCoordinate))) {
-        MKCoordinateRegion region = MKCoordinateRegionMakeWithDistance(self.selectedCoordinate, 1500.0, 1500.0);
-        [self.mapView setRegion:region animated:animated];
+        if (animated) {
+            // Debounce camera moves while typing coordinates so the map stops lunging
+            // on every partial keystroke.
+            [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                                     selector:@selector(ls_centerMapOnSelectedCoordinate)
+                                                       object:nil];
+            [self performSelector:@selector(ls_centerMapOnSelectedCoordinate)
+                         withObject:nil afterDelay:0.30];
+        } else {
+            MKCoordinateRegion region = MKCoordinateRegionMakeWithDistance(self.selectedCoordinate, 1500.0, 1500.0);
+            [self.mapView setRegion:region animated:NO];
+        }
     }
     [self updateDriftRadiusOverlay];
+}
+
+- (void)ls_centerMapOnSelectedCoordinate {
+    if (!CLLocationCoordinate2DIsValid(self.selectedCoordinate)) return;
+    MKCoordinateRegion region = MKCoordinateRegionMakeWithDistance(self.selectedCoordinate, 1500.0, 1500.0);
+    [self.mapView setRegion:region animated:YES];
 }
 
 #pragma mark - Validation & Input
@@ -1722,41 +1940,40 @@ static const NSInteger kLSButtonLabelTag = 9903;
 }
 
 - (void)showInvalidCoordinateFeedback {
-    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-    [feedback impactOccurred];
+    [LSPlusHaptics error];
 
     UITableViewCell *latCell = self.latitudeCell;
-    if (latCell && !UIAccessibilityIsReduceMotionEnabled()) {
-        CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
-        shake.values = @[@0, @-9, @9, @-6, @6, @-3, @3, @0];
-        shake.duration = 0.30;
-        [latCell.layer addAnimation:shake forKey:@"shake"];
+    if (latCell && !LSMotionReduceMotion()) {
+        // Native-feeling validation pulse instead of a cartoonish keyframe shake.
+        [LSPlusMotion animateRole:LSMotionRoleSelection animations:^{
+            latCell.contentView.alpha = 0.55;
+        } completion:^(BOOL finished) {
+            (void)finished;
+            [LSPlusMotion animateRole:LSMotionRolePressOut animations:^{
+                latCell.contentView.alpha = 1.0;
+            } completion:nil];
+        }];
     }
 }
 
 - (void)playApplyHaptic {
-    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-    [feedback impactOccurred];
+    [LSPlusHaptics success];
 }
 
 - (void)playSimulationStopHaptic {
-    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-    [feedback impactOccurred];
+    [LSPlusHaptics impactMedium];
 }
 
 - (void)playRouteSuccessHaptic {
-    UINotificationFeedbackGenerator *feedback = [[UINotificationFeedbackGenerator alloc] init];
-    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+    [LSPlusHaptics success];
 }
 
 - (void)playRouteFailureHaptic {
-    UINotificationFeedbackGenerator *feedback = [[UINotificationFeedbackGenerator alloc] init];
-    [feedback notificationOccurred:UINotificationFeedbackTypeError];
+    [LSPlusHaptics error];
 }
 
 - (void)playBookmarkSavedHaptic {
-    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [feedback impactOccurred];
+    [LSPlusHaptics success];
 }
 
 - (BOOL)applyAltitudeField {
@@ -1792,13 +2009,16 @@ static const NSInteger kLSButtonLabelTag = 9903;
 - (void)handleFluctuationToggle {
     self.fluctuationSwitch.userInteractionEnabled = NO;
 
-    NSIndexPath *radiusPath = [NSIndexPath indexPathForRow:1 inSection:4];
+    NSArray *paths = @[
+        [NSIndexPath indexPathForRow:1 inSection:LSLocationSectionDrift],
+        [NSIndexPath indexPathForRow:2 inSection:LSLocationSectionDrift]
+    ];
     __weak typeof(self) weakSelf = self;
     [self.tableView performBatchUpdates:^{
         if (weakSelf.fluctuationSwitch.isOn) {
-            [weakSelf.tableView insertRowsAtIndexPaths:@[radiusPath] withRowAnimation:UITableViewRowAnimationFade];
+            [weakSelf.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationFade];
         } else {
-            [weakSelf.tableView deleteRowsAtIndexPaths:@[radiusPath] withRowAnimation:UITableViewRowAnimationFade];
+            [weakSelf.tableView deleteRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationFade];
         }
     } completion:^(BOOL finished) {
         (void)finished;
@@ -1814,8 +2034,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     if (![self.fluctuationRadiusLabel.text isEqualToString:newText]) {
         self.fluctuationRadiusLabel.text = newText;
         if ((NSInteger)radius % 25 == 0) {
-            UISelectionFeedbackGenerator *feedback = [[UISelectionFeedbackGenerator alloc] init];
-            [feedback selectionChanged];
+            [LSPlusHaptics selection];
         }
     }
     [self updateDriftRadiusOverlay];
@@ -1887,13 +2106,14 @@ static const NSInteger kLSButtonLabelTag = 9903;
 }
 
 - (void)handleHeroStatusSwitchToggled:(UISwitch *)sender {
-    UIImpactFeedbackGenerator *impact = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [impact impactOccurred];
+    [LSPlusHaptics selection];
 
-    self.heroStatusDot.transform = CGAffineTransformMakeScale(1.35, 1.35);
-    [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.55 initialSpringVelocity:0.7 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.heroStatusDot.transform = CGAffineTransformIdentity;
-    } completion:nil];
+    if (!LSMotionReduceMotion()) {
+        self.heroStatusDot.transform = CGAffineTransformMakeScale(1.18, 1.18);
+        [LSPlusMotion animateRole:LSMotionRoleEmphasis animations:^{
+            self.heroStatusDot.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
 
     if (sender.isOn) {
         self.heroStatusDot.backgroundColor = UIColor.systemGreenColor;
@@ -1928,26 +2148,13 @@ static const NSInteger kLSButtonLabelTag = 9903;
 }
 
 - (void)handleThemeChanged:(UISegmentedControl *)sender {
-    LSAppearancePreference pref = LSAppearancePreferenceSystem;
-    if (sender.selectedSegmentIndex == 1) {
-        pref = LSAppearancePreferenceLight;
-    } else if (sender.selectedSegmentIndex == 2) {
-        pref = LSAppearancePreferenceDark;
-    }
+    LSAppearancePreference pref = (sender.selectedSegmentIndex == 1) ? LSAppearancePreferenceDark : LSAppearancePreferenceLight;
     [PersistenceManager shared].appearancePreference = pref;
-    self.darkModeSwitch.on = [PersistenceManager shared].isEffectiveDarkMode;
-    UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleLight;
+    self.darkModeSwitch.on = (pref == LSAppearancePreferenceDark);
+    UIUserInterfaceStyle targetStyle = (pref == LSAppearancePreferenceDark) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     if (@available(iOS 13.0, *)) {
-        if (pref == LSAppearancePreferenceDark) {
-            targetStyle = UIUserInterfaceStyleDark;
-        } else if (pref == LSAppearancePreferenceLight) {
-            targetStyle = UIUserInterfaceStyleLight;
-        } else {
-            targetStyle = (UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark)
-                ? UIUserInterfaceStyleDark
-                : UIUserInterfaceStyleLight;
-        }
         self.overrideUserInterfaceStyle = targetStyle;
+        self.lastAppliedAppearanceStyle = (NSInteger)targetStyle;
     }
     UITraitCollection *targetTraits = [UITraitCollection traitCollectionWithUserInterfaceStyle:targetStyle];
     [self refreshNeumorphicColorsForTraitCollection:targetTraits];
@@ -1955,8 +2162,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
         [self.tableView reloadData];
         [self.tableView layoutIfNeeded];
     }];
-    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [feedback impactOccurred];
+    [LSPlusHaptics selection];
 }
 
 #pragma mark - Search Suggestions & Autocomplete
@@ -1984,24 +2190,15 @@ static const NSInteger kLSButtonLabelTag = 9903;
         self.suggestionsHeightConstraint.constant = targetHeight;
         self.suggestionsPanel.hidden = NO;
 
+        [self ls_updateTableHeaderLayout];
         if (!self.searchSuggestionsVisible) {
             self.searchSuggestionsVisible = YES;
             self.suggestionsPanel.alpha = 0.0;
-            BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
-            if (!reduceMotion) {
-                self.suggestionsPanel.transform = CGAffineTransformConcat(
-                    CGAffineTransformMakeScale(0.98, 0.94),
-                    CGAffineTransformMakeTranslation(0, -6.0)
-                );
-            }
-            NSTimeInterval duration = reduceMotion ? 0.10 : 0.26;
-            [UIView animateWithDuration:duration delay:0 usingSpringWithDamping:reduceMotion ? 1.0 : 0.84 initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            CGFloat scale = [LSPlusMotion scaleForRole:LSMotionRoleReveal];
+            self.suggestionsPanel.transform = CGAffineTransformMakeScale(scale, scale);
+            [LSPlusMotion animateRole:LSMotionRoleReveal animations:^{
                 self.suggestionsPanel.alpha = 1.0;
                 self.suggestionsPanel.transform = CGAffineTransformIdentity;
-                [self.tableHeaderContainer layoutIfNeeded];
-            } completion:nil];
-        } else {
-            [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
                 [self.tableHeaderContainer layoutIfNeeded];
             } completion:nil];
         }
@@ -2013,21 +2210,14 @@ static const NSInteger kLSButtonLabelTag = 9903;
 - (void)hideSearchSuggestions {
     self.searchSuggestionsVisible = NO;
     self.suggestionsHeightConstraint.constant = 0.0;
+    [self ls_updateTableHeaderLayout];
 
     if (!self.suggestionsPanel.hidden) {
-        BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
-        NSTimeInterval duration = reduceMotion ? 0.08 : 0.13;
-        [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        [LSPlusMotion animateRole:LSMotionRoleDismiss animations:^{
             self.suggestionsPanel.alpha = 0.0;
-            if (!reduceMotion) {
-                self.suggestionsPanel.transform = CGAffineTransformConcat(
-                    CGAffineTransformMakeScale(0.98, 0.94),
-                    CGAffineTransformMakeTranslation(0, -6.0)
-                );
-            }
-            [self.tableHeaderContainer layoutIfNeeded];
         } completion:^(BOOL finished) {
-            if (finished && !self.searchSuggestionsVisible) {
+            (void)finished;
+            if (!self.searchSuggestionsVisible) {
                 self.suggestionsPanel.hidden = YES;
                 self.suggestionsPanel.transform = CGAffineTransformIdentity;
             }
@@ -2038,6 +2228,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
 - (void)updateSearchQueryFragment:(NSString *)query {
     NSString *trimmed = [query stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (trimmed.length > 256) return;
+    self.searchQueryGeneration += 1;
     if (trimmed.length == 0) {
         self.searchCompletions = @[];
         self.searchCompleter.queryFragment = @"";
@@ -2144,7 +2335,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     [self hideSearchSuggestions];
     [self.searchBar resignFirstResponder];
 
-    // Check for direct coordinate input: "37.7749, -122.4194"
+    // Check for direct decimal coordinate input: "lat, lon"
     NSArray<NSString *> *parts = [trimmed componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@", "]];
     NSMutableArray<NSString *> *tokens = [NSMutableArray array];
     for (NSString *p in parts) {
@@ -2201,8 +2392,11 @@ static const NSInteger kLSButtonLabelTag = 9903;
 
 - (void)completerDidUpdateResults:(MKLocalSearchCompleter *)completer {
     (void)completer;
+    NSUInteger generation = self.searchQueryGeneration;
+    NSArray<MKLocalSearchCompletion *> *results = completer.results ?: @[];
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.searchCompletions = completer.results ?: @[];
+        if (generation != self.searchQueryGeneration) return;
+        self.searchCompletions = results;
         [self.searchSpinner stopAnimating];
         [self.suggestionsTableView reloadData];
         [self updateSearchSuggestionsVisibility];
@@ -2372,14 +2566,20 @@ static const NSInteger kLSButtonLabelTag = 9903;
 
 - (void)refreshStatusPill {
     LSRouteSimulator *simulator = [LSRouteSimulator shared];
+    NSString *statusText = nil;
     if (simulator.isSimulating) {
         double kmh = [LSRouteSimulator speedMetersPerSecondForMode:simulator.transportMode customSpeedKmh:simulator.customSpeedKmh] * 3.6;
-        self.statusLabel.text = [NSString stringWithFormat:@"Simulating · %.1f km/h", kmh];
+        statusText = [NSString stringWithFormat:@"Simulating · %@",
+                      LSFormatSpeed(kmh, [PersistenceManager shared].unitSystem)];
         self.statusDot.backgroundColor = UIColor.systemGreenColor;
     } else {
         BOOL active = [[PersistenceManager shared] isSpoofingEnabled];
-        self.statusLabel.text = active ? @"Spoofing active" : @"Spoofing inactive";
+        statusText = active ? @"Spoofing active" : @"Spoofing inactive";
         self.statusDot.backgroundColor = active ? UIColor.systemGreenColor : UIColor.systemOrangeColor;
+    }
+    if (![statusText isEqualToString:self.lastStatusLabelText]) {
+        self.lastStatusLabelText = statusText;
+        self.statusLabel.text = statusText;
     }
 
     UITraitCollection *tc = [self ls_effectiveTraitCollection];
@@ -2389,9 +2589,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     self.statusLabel.textColor = [UIColor.labelColor resolvedColorWithTraitCollection:tc];
     self.pillStopLabel.textColor = [UIColor.systemRedColor resolvedColorWithTraitCollection:tc];
     self.statusPill.backgroundColor = active
-        ? (isDark
-            ? [UIColor colorWithRed:0.35 green:0.08 blue:0.08 alpha:0.88]
-            : [UIColor colorWithRed:1.0 green:0.88 blue:0.88 alpha:0.94])
+        ? [UIColor.systemRedColor colorWithAlphaComponent:isDark ? 0.22 : 0.12]
         : [[UIColor.secondarySystemBackgroundColor resolvedColorWithTraitCollection:tc] colorWithAlphaComponent:0.94];
 
     BOOL showReal = [[PersistenceManager shared] isSpoofingEnabled] && (self.showRealLocationSwitch ? self.showRealLocationSwitch.isOn : [PersistenceManager shared].showRealLocation);
@@ -2456,7 +2654,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     store.showRealLocation = self.showRealLocationSwitch.isOn;
     if (self.themeSegmentedControl) {
         NSInteger idx = self.themeSegmentedControl.selectedSegmentIndex;
-        store.appearancePreference = (idx == 1) ? LSAppearancePreferenceLight : ((idx == 2) ? LSAppearancePreferenceDark : LSAppearancePreferenceSystem);
+        store.appearancePreference = (idx == 1) ? LSAppearancePreferenceDark : LSAppearancePreferenceLight;
     } else {
         store.appearancePreference = self.darkModeSwitch.isOn ? LSAppearancePreferenceDark : LSAppearancePreferenceLight;
     }
@@ -2465,19 +2663,19 @@ static const NSInteger kLSButtonLabelTag = 9903;
     [self playApplyHaptic];
     [self updateHeroStatusCell];
     [self refreshStatusPill];
+    [LSPlusActions notifyStateChanged];
     LSSetHooksBypassed(NO);
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)handleCancel {
+    [self ls_playTaptic:UIImpactFeedbackStyleLight];
     LSSetHooksBypassed(NO);
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)handleStopSpoofing {
-    [[LSRouteSimulator shared] stop];
-    [[PersistenceManager shared] clearSpoof];
-    [PersistenceManager shared].simulationWasActive = NO;
+    [LSPlusActions stopSpoofing];
     if (self.vehicleAnnotation) {
         [self.mapView removeAnnotation:self.vehicleAnnotation];
         self.vehicleAnnotation = nil;
@@ -2499,8 +2697,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     CGPoint point = [gesture locationInView:self.mapView];
     CLLocationCoordinate2D coordinate = [self.mapView convertPoint:point toCoordinateFromView:self.mapView];
 
-    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [feedback impactOccurred];
+    [LSPlusHaptics impactLight];
 
     if (self.coordinateMode == LSMapPickerCoordinateModeRoute) {
         [self ls_handleRouteMapTap:coordinate];
@@ -2584,10 +2781,8 @@ static const NSInteger kLSButtonLabelTag = 9903;
     (void)mapView;
     for (MKAnnotationView *view in views) {
         if (view.annotation == self.pinAnnotation || [view.annotation isKindOfClass:[LSStartAnnotation class]] || [view.annotation isKindOfClass:[LSDestinationAnnotation class]] || [view.annotation isKindOfClass:[LSSimulationVehicleAnnotation class]]) {
-            view.transform = CGAffineTransformMakeTranslation(0, -28.0);
-            view.alpha = 0.5;
-            [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.58 initialSpringVelocity:0.8 options:UIViewAnimationOptionCurveEaseOut animations:^{
-                view.transform = CGAffineTransformIdentity;
+            view.alpha = 0.25;
+            [LSPlusMotion animateRole:LSMotionRoleEmphasis animations:^{
                 view.alpha = 1.0;
             } completion:nil];
         }
@@ -2610,103 +2805,108 @@ static const NSInteger kLSButtonLabelTag = 9903;
 #pragma mark - UITableViewDataSource & UITableViewDelegate
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    if (tableView == self.suggestionsTableView) {
-        return 1;
-    }
-
-    if (self.panelTab == LSMapPickerPanelTabSaved) {
-        return [self ls_bookmarksNumberOfSections];
-    }
-
+    if (tableView == self.suggestionsTableView) return 1;
+    if (self.panelTab == LSMapPickerPanelTabSaved) return [self ls_bookmarksNumberOfSections];
     if (self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
         return [self ls_routeNumberOfSections];
     }
-
-    // Static mode: 6 sections (Hero status, Selected location, Coordinates, Heading, Options, Actions)
-    return 6;
+    return LSLocationSectionCount;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (tableView == self.suggestionsTableView) {
-        return self.searchCompletions.count;
-    }
-
-    if (self.panelTab == LSMapPickerPanelTabSaved) {
-        return [self ls_bookmarksNumberOfRowsInSection:section];
-    }
-
+    if (tableView == self.suggestionsTableView) return self.searchCompletions.count;
+    if (self.panelTab == LSMapPickerPanelTabSaved) return [self ls_bookmarksNumberOfRowsInSection:section];
     if (self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
         return [self ls_routeNumberOfRowsInSection:section];
     }
 
-    // Static mode row counts
     switch (section) {
-        case 0: return 1; // Hero Status Card (Big Active / Inactive indicator & switch)
-        case 1: return 1; // Preview & Bookmark
-        case 2: return 3; // Latitude, Longitude, Altitude
-        case 3: return 1; // Heading slider
-        case 4: return self.fluctuationSwitch.isOn ? 5 : 4; // Fluctuation, (Radius Slider), Keep Last, Show Real, Theme
-        case 5: {
-            BOOL isSpoofingActive = [[PersistenceManager shared] isSpoofingEnabled] || [LSRouteSimulator shared].isSimulating;
-            return isSpoofingActive ? 3 : 2; // Apply, (Stop if active), Cancel
+        case LSLocationSectionStatus: return 1;
+        case LSLocationSectionPreview: return 1;
+        case LSLocationSectionCoordinates: return 3;
+        case LSLocationSectionHeading: return 1;
+        case LSLocationSectionDrift: return self.fluctuationSwitch.isOn ? 3 : 1;
+        case LSLocationSectionPreferences: return 5;
+        case LSLocationSectionSafety: return self.autoReturnSwitch.isOn ? 4 : 1;
+        case LSLocationSectionActions: {
+            BOOL active = [[PersistenceManager shared] isSpoofingEnabled] || [LSRouteSimulator shared].isSimulating;
+            return active ? 5 : 4;
         }
         default: return 0;
     }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (tableView == self.suggestionsTableView) {
-        return nil;
-    }
-
-    if (self.panelTab == LSMapPickerPanelTabSaved) {
-        return [self ls_bookmarksTitleForHeaderInSection:section];
-    }
-
+    if (tableView == self.suggestionsTableView) return nil;
+    if (self.panelTab == LSMapPickerPanelTabSaved) return [self ls_bookmarksTitleForHeaderInSection:section];
     if (self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
         return [self ls_routeTitleForHeaderInSection:section];
     }
-
     switch (section) {
-        case 0: return @"Status";
-        case 1: return @"Selected Location";
-        case 2: return @"Coordinates";
-        case 3: return @"Bearing & Direction";
-        case 4: return @"Spoofing Options";
+        case LSLocationSectionStatus: return @"Status";
+        case LSLocationSectionPreview: return @"Selected Location";
+        case LSLocationSectionCoordinates: return @"Coordinates";
+        case LSLocationSectionHeading: return @"Bearing & Direction";
+        case LSLocationSectionDrift: return @"GPS Drift";
+        case LSLocationSectionPreferences: return @"Preferences";
+        case LSLocationSectionSafety: return @"Safety";
         default: return nil;
     }
 }
 
 - (nullable NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (tableView == self.suggestionsTableView) {
+    if (tableView == self.suggestionsTableView) return nil;
+    if (self.panelTab == LSMapPickerPanelTabSaved) return nil;
+    if (self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
+        if (section == LSPlusRouteSectionControls) {
+            if (self.isDrawingDirectPath) return @"One finger paints · two fingers pan · Undo or Done when finished.";
+            if (self.isAwaitingStopPin) return @"Tap the map to place the stop pin.";
+            return nil;
+        }
+        if (section == LSPlusRouteSectionMotionSpeed) return @"Speed and motion apply to every leg of the route.";
+        if (section == LSPlusRouteSectionTools) return @"Drawn paths, real roads and recordings are saved with your routes.";
         return nil;
     }
-
-    if (self.panelTab == LSMapPickerPanelTabSaved || self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
+    if (self.panelTab != LSMapPickerPanelTabLocation || self.coordinateMode != LSMapPickerCoordinateModeStatic) {
         return nil;
     }
-
-    if (section == 3) {
-        return @"Sets your compass heading for navigation and fitness apps.";
-    }
-
+    if (section == LSLocationSectionHeading) return @"Sets your compass heading for navigation and fitness apps.";
+    if (section == LSLocationSectionDrift) return @"Choose how a held spot moves inside the drift radius.";
+    if (section == LSLocationSectionSafety) return @"Spoofing turns off automatically when your phone's real GPS reaches your safe zone.";
     return nil;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-    if (tableView == self.suggestionsTableView) {
-        return nil;
-    }
-
-    if (self.panelTab == LSMapPickerPanelTabSaved) {
-        return [self ls_bookmarksHeaderForSection:section];
-    }
-
+    if (tableView == self.suggestionsTableView) return nil;
+    if (self.panelTab == LSMapPickerPanelTabSaved) return [self ls_bookmarksHeaderForSection:section];
     return nil;
 }
 
+- (void)ls_refreshLocationCellSubtitles {
+    LSQuickSlots *slots = [LSQuickSlots shared];
+    NSArray *patterns = @[@"Still (exact)", @"Natural drift", @"Orbit", @"Patrol"];
+    NSArray *units = @[@"Automatic", @"Metric", @"Imperial"];
+    LSUnitSystem unit = [PersistenceManager shared].unitSystem;
+    NSString *safeSub = slots.hasSafeCoordinate
+        ? LSFormatCoordinate(slots.safeCoordinate)
+        : @"Set your real location or a saved bookmark";
+    NSString *radiusSub = [NSString stringWithFormat:@"%@", LSFormatDistance(slots.safeRadiusMeters, unit)];
+    [self ls_refreshLocationMenuCell:self.wanderPatternCell title:@"Drift Pattern" subtitle:patterns[slots.wanderPattern]
+                          symbolName:@"dpad" tintColor:UIColor.systemPurpleColor];
+    [self ls_refreshLocationMenuCell:self.unitsCell title:@"Units" subtitle:units[unit]
+                          symbolName:@"ruler" tintColor:UIColor.systemTealColor];
+    [self ls_refreshLocationMenuCell:self.safeZoneCell title:@"Safe Zone Location" subtitle:safeSub
+                          symbolName:@"location.circle" tintColor:UIColor.systemBlueColor];
+    [self ls_refreshLocationMenuCell:self.safeZoneRadiusCell title:@"Safe Zone Radius" subtitle:radiusSub
+                          symbolName:@"circle.dashed" tintColor:UIColor.systemTealColor];
+    LSSchedule *schedule = [LSScheduler shared].schedule;
+    [self ls_refreshLocationMenuCell:self.scheduleLocationCell
+                               title:schedule ? @"Change Schedule" : @"Schedule Location"
+                            subtitle:schedule ? schedule.summary : @"Start later, stop at a time, or repeat daily"
+                          symbolName:@"clock.fill" tintColor:UIColor.systemBlueColor];
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    // Search suggestions
     if (tableView == self.suggestionsTableView) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"LSSearchSuggestionCell" forIndexPath:indexPath];
         if (indexPath.row < (NSInteger)self.searchCompletions.count) {
@@ -2725,97 +2925,110 @@ static const NSInteger kLSButtonLabelTag = 9903;
         return cell;
     }
 
-    // Bookmarks tab
-    if (self.panelTab == LSMapPickerPanelTabSaved) {
-        return [self ls_bookmarksCellForRowAtIndexPath:indexPath];
-    }
-
-    // Route mode
+    if (self.panelTab == LSMapPickerPanelTabSaved) return [self ls_bookmarksCellForRowAtIndexPath:indexPath];
     if (self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
         return [self ls_routeCellForRowAtIndexPath:indexPath];
     }
 
-    // Static mode: Return retained static cells
+    [self ls_refreshLocationCellSubtitles];
     switch (indexPath.section) {
-        case 0:
-            return self.heroStatusCell;
-
-        case 1:
-            return self.previewCell;
-
-        case 2:
+        case LSLocationSectionStatus: return self.heroStatusCell;
+        case LSLocationSectionPreview: return self.previewCell;
+        case LSLocationSectionCoordinates:
             if (indexPath.row == 0) return self.latitudeCell;
             if (indexPath.row == 1) return self.longitudeCell;
             return self.altitudeCell;
-
-        case 3:
-            return self.headingCell;
-
-        case 4: {
+        case LSLocationSectionHeading: return self.headingCell;
+        case LSLocationSectionDrift:
             if (indexPath.row == 0) return self.fluctuationCell;
-            if (self.fluctuationSwitch.isOn) {
-                if (indexPath.row == 1) return self.fluctuationRadiusCell;
-                if (indexPath.row == 2) return self.keepLastSpoofCell;
-                if (indexPath.row == 3) return self.showRealLocationCell;
-                return self.themeSelectionCell;
-            } else {
-                if (indexPath.row == 1) return self.keepLastSpoofCell;
-                if (indexPath.row == 2) return self.showRealLocationCell;
-                return self.themeSelectionCell;
+            if (indexPath.row == 1) return self.fluctuationRadiusCell;
+            return self.wanderPatternCell;
+        case LSLocationSectionPreferences:
+            switch (indexPath.row) {
+                case 0: return self.unitsCell;
+                case 1: return self.floatingButtonCell;
+                case 2: return self.keepLastSpoofCell;
+                case 3: return self.showRealLocationCell;
+                default: return self.themeSelectionCell;
             }
-        }
-
-        case 5: {
-            BOOL isSpoofingActive = [[PersistenceManager shared] isSpoofingEnabled] || [LSRouteSimulator shared].isSimulating;
-            if (indexPath.row == 0) return self.applyButtonCell;
-            if (indexPath.row == 1 && isSpoofingActive) return self.stopButtonCell;
+        case LSLocationSectionSafety:
+            if (indexPath.row == 0) return self.autoReturnCell;
+            if (indexPath.row == 1) return self.safeZoneCell;
+            if (indexPath.row == 2) return self.safeZoneRadiusCell;
+            return self.autoReturnBackgroundCell;
+        case LSLocationSectionActions: {
+            BOOL active = [[PersistenceManager shared] isSpoofingEnabled] || [LSRouteSimulator shared].isSimulating;
+            if (indexPath.row == 0) return self.scheduleLocationCell;
+            if (indexPath.row == 1) return self.joystickCell;
+            if (indexPath.row == 2) return self.applyButtonCell;
+            if (indexPath.row == 3 && active) return self.stopButtonCell;
             return self.cancelButtonCell;
         }
-
-        default:
-            return [[UITableViewCell alloc] init];
+        default: return [[UITableViewCell alloc] init];
     }
 }
 
-
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-
     if (tableView == self.suggestionsTableView) {
         if (indexPath.row < (NSInteger)self.searchCompletions.count) {
             [self resolveSearchCompletion:self.searchCompletions[indexPath.row]];
         }
         return;
     }
-
     if (self.panelTab == LSMapPickerPanelTabSaved) {
         [self ls_bookmarksDidSelectRowAtIndexPath:indexPath];
         return;
     }
-
     if (self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
         [self ls_routeDidSelectRowAtIndexPath:indexPath];
         return;
     }
+
+    switch (indexPath.section) {
+        case LSLocationSectionDrift:
+            if (indexPath.row == 2) [self handleWanderPatternTapped];
+            break;
+        case LSLocationSectionPreferences:
+            if (indexPath.row == 0) [self handleUnitsTapped];
+            break;
+        case LSLocationSectionSafety:
+            if (indexPath.row == 1) [self handleSafeZoneLocationTapped];
+            else if (indexPath.row == 2) [self handleSafeZoneRadiusTapped];
+            break;
+        case LSLocationSectionActions:
+            if (indexPath.row == 0) [self handleScheduleLocationTapped];
+            else if (indexPath.row == 1) [self handleJoystickTapped];
+            break;
+        default: break;
+    }
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.panelTab == LSMapPickerPanelTabSaved) {
-        return [self ls_bookmarksCanEditRowAtIndexPath:indexPath];
+    if (self.panelTab == LSMapPickerPanelTabSaved) return [self ls_bookmarksCanEditRowAtIndexPath:indexPath];
+    if ((self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) &&
+        indexPath.section == 0) {
+        NSDictionary *descriptor = [self ls_waypointDescriptorForRow:indexPath.row];
+        return descriptor && [descriptor[@"kind"] integerValue] == LSWaypointRowStop;
     }
     return NO;
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.panelTab == LSMapPickerPanelTabSaved && editingStyle == UITableViewCellEditingStyleDelete) {
+    if (editingStyle != UITableViewCellEditingStyleDelete) return;
+    if (self.panelTab == LSMapPickerPanelTabSaved) {
         [self ls_bookmarksCommitDeleteAtIndexPath:indexPath];
+    } else if ((self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) &&
+               indexPath.section == 0) {
+        NSDictionary *descriptor = [self ls_waypointDescriptorForRow:indexPath.row];
+        if (descriptor && [descriptor[@"kind"] integerValue] == LSWaypointRowStop) {
+            [self ls_removeStopAtIndex:[descriptor[@"stop"] unsignedIntegerValue]];
+        }
     }
 }
 
 - (BOOL)tableView:(UITableView *)tableView canMoveRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.panelTab == LSMapPickerPanelTabSaved) {
-        return [self ls_bookmarksCanMoveRowAtIndexPath:indexPath];
-    }
+    if (self.panelTab == LSMapPickerPanelTabSaved) return [self ls_bookmarksCanMoveRowAtIndexPath:indexPath];
     return NO;
 }
 
@@ -2825,21 +3038,283 @@ static const NSInteger kLSButtonLabelTag = 9903;
     }
 }
 
+// Row press feedback is handled natively by UIKit's selectionStyle / backgroundConfiguration.
+// Scaling cell.contentView caused blurry text and corner/shadow artifacts on press.
+
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
     (void)indexPath;
-    if (tableView != self.tableView) {
-        return;
-    }
-
+    if (tableView != self.tableView) return;
     if (cell == self.applyButtonCell || cell == self.stopButtonCell || cell == self.cancelButtonCell ||
-        cell == self.routeGetDirectionsCell || cell == self.routePlaybackCell || cell == self.routeCancelCell) {
+        cell == self.routeGetDirectionsCell || cell == self.routeStartRouteCell ||
+        cell == self.routePlaybackCell || cell == self.routeSecondaryControlsCell ||
+        cell == self.routeCancelCell) {
         cell.backgroundColor = UIColor.clearColor;
         cell.contentView.backgroundColor = UIColor.clearColor;
         cell.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
         return;
     }
-
     [MapPickerViewController applyGroupedCellStyleToCell:cell traitCollection:[self ls_effectiveTraitCollection]];
+}
+
+- (void)tableView:(UITableView *)tableView didHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView != self.tableView || LSMotionReduceMotion()) return;
+    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+    if (!cell || cell == self.applyButtonCell || cell == self.stopButtonCell || cell == self.cancelButtonCell ||
+        cell == self.routeGetDirectionsCell || cell == self.routeStartRouteCell) return;
+    [LSPlusMotion animateRole:LSMotionRolePressIn animations:^{
+        cell.contentView.transform = CGAffineTransformMakeScale(0.985, 0.985);
+        cell.contentView.alpha = 0.85;
+    } completion:nil];
+}
+
+- (void)tableView:(UITableView *)tableView didUnhighlightRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView != self.tableView || LSMotionReduceMotion()) return;
+    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+    if (!cell) return;
+    [LSPlusMotion animateRole:LSMotionRolePressOut animations:^{
+        cell.contentView.transform = CGAffineTransformIdentity;
+        cell.contentView.alpha = 1.0;
+    } completion:nil];
+}
+
+- (UITableViewCell *)ls_createMenuCellWithTitle:(NSString *)title
+                                       subtitle:(nullable NSString *)subtitle
+                                     symbolName:(NSString *)symbolName
+                                      tintColor:(UIColor *)tintColor {
+    return [LSPlusUI listCellWithTitle:title subtitle:subtitle symbolName:symbolName
+                         tintColor:tintColor accessoryView:nil disclosure:YES];
+}
+
+- (void)ls_refreshLocationMenuCell:(UITableViewCell *)cell
+                             title:(NSString *)title
+                          subtitle:(nullable NSString *)subtitle
+                        symbolName:(NSString *)symbolName
+                         tintColor:(UIColor *)tintColor {
+    [LSPlusUI configureListCell:cell title:title subtitle:subtitle symbolName:symbolName
+                      tintColor:tintColor accessoryView:nil disclosure:YES];
+}
+
+#pragma mark - Location tab actions
+
+- (void)handleFloatingButtonToggled:(UISwitch *)sender {
+    [self ls_playTaptic:UIImpactFeedbackStyleLight];
+    [PersistenceManager shared].showFloatingButton = sender.on;
+    [LSOverlayManager syncFloatingButton];
+}
+
+- (void)handleAutoReturnToggled:(UISwitch *)sender {
+    [self ls_playTaptic:UIImpactFeedbackStyleMedium];
+    LSQuickSlots *slots = [LSQuickSlots shared];
+    slots.autoReturnEnabled = sender.on;
+    if (sender.on && !slots.hasSafeCoordinate) {
+        CLLocation *real = LSLastRealLocation();
+        if (real && CLLocationCoordinate2DIsValid(real.coordinate)) {
+            [slots setSafeZoneWithCoordinate:real.coordinate radiusMeters:slots.safeRadiusMeters];
+        }
+    }
+    [self.tableView reloadData];
+}
+
+- (void)handleAutoReturnBackgroundToggled:(UISwitch *)sender {
+    [LSQuickSlots shared].autoReturnOnBackground = sender.on;
+}
+
+- (void)handleWanderPatternTapped {
+    [self ls_playTaptic:UIImpactFeedbackStyleLight];
+    [LSPlusUI presentActionMenuFrom:self
+                              title:@"Drift Pattern"
+                            message:@"How a held spot moves inside the drift radius."
+                            options:@[@"Still (exact)", @"Natural drift", @"Orbit", @"Patrol"]
+                         completion:^(NSInteger choice) {
+        [LSQuickSlots shared].wanderPattern = (LSWanderPattern)choice;
+        [self.tableView reloadData];
+    }];
+}
+
+- (void)handleUnitsTapped {
+    [self ls_playTaptic:UIImpactFeedbackStyleLight];
+    NSArray *names = @[@"Automatic (region)", @"Metric (km, km/h)", @"Imperial (mi, mph)"];
+    [LSPlusUI presentActionMenuFrom:self
+                              title:@"Units"
+                            message:@"Distances, speeds and altitudes across the app."
+                            options:names
+                         completion:^(NSInteger choice) {
+        [PersistenceManager shared].unitSystem = (LSUnitSystem)choice;
+        [self.tableView reloadData];
+    }];
+}
+
+- (void)handleScheduleLocationTapped {
+    LSScheduler *scheduler = [LSScheduler shared];
+    if (scheduler.schedule) {
+        [LSPlusUI presentActionMenuFrom:self
+                                  title:@"Scheduled"
+                                message:scheduler.schedule.summary
+                                options:@[@"Change schedule", @"Cancel schedule"]
+                             completion:^(NSInteger index) {
+            if (index == 1) {
+                [scheduler cancel];
+                [self.tableView reloadData];
+            } else {
+                [self handleScheduleLocationTapped];
+            }
+        }];
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Schedule Location"
+                                                                   message:@"Start in minutes, optional stop in minutes."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.text = @"15";
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.placeholder = @"Stop in (optional)";
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Schedule" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        (void)action;
+        double start = [alert.textFields[0].text doubleValue];
+        double end = [alert.textFields[1].text doubleValue];
+        if (start <= 0.0) return;
+        NSDate *startDate = [NSDate dateWithTimeIntervalSinceNow:start * 60.0];
+        NSDate *endDate = end > start ? [NSDate dateWithTimeIntervalSinceNow:end * 60.0] : nil;
+        [scheduler scheduleLocationWithName:@"Held location" coordinate:[PersistenceManager shared].spoofCoordinate
+                                      start:startDate end:endDate repeatsDaily:NO];
+        [self.tableView reloadData];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)handleSafeZoneLocationTapped {
+    LSQuickSlots *slots = [LSQuickSlots shared];
+    NSArray<LSBookmark *> *bookmarks = [BookmarksManager shared].allBookmarks;
+    NSMutableArray *options = [NSMutableArray arrayWithObject:@"Use Real Location"];
+    if (bookmarks.count > 0) [options addObject:@"Use a Saved Bookmark"];
+    if (slots.hasSafeCoordinate) [options addObject:@"Clear Safe Zone"];
+
+    [LSPlusUI presentActionMenuFrom:self
+                              title:@"Safe Zone Location"
+                            message:slots.hasSafeCoordinate
+                                    ? [NSString stringWithFormat:@"Current: %@", LSFormatCoordinate(slots.safeCoordinate)]
+                                    : @"Spoofing turns off when your phone enters this spot."
+                            options:[options copy]
+                         completion:^(NSInteger index) {
+        NSString *choice = options[index];
+        if ([choice isEqualToString:@"Use Real Location"]) {
+            CLLocation *real = LSLastRealLocation();
+            if (!real || !CLLocationCoordinate2DIsValid(real.coordinate)) {
+                [self showSimpleAlertWithTitle:@"No real fix" message:@"Wait for the app to receive a real GPS fix, or pick a saved bookmark."];
+                return;
+            }
+            [slots setSafeZoneWithCoordinate:real.coordinate radiusMeters:slots.safeRadiusMeters];
+            [self.tableView reloadData];
+        } else if ([choice isEqualToString:@"Use a Saved Bookmark"]) {
+            [self ls_presentBookmarkPickerForSafeZone];
+        } else {
+            [slots clearSafeZone];
+            [self.tableView reloadData];
+        }
+    }];
+}
+
+- (void)ls_presentBookmarkPickerForSafeZone {
+    NSArray<LSBookmark *> *bookmarks = [BookmarksManager shared].allBookmarks;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Use Bookmark as Safe Zone"
+                                                                   message:@"Spoofing turns off when your real GPS reaches this saved place."
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    for (LSBookmark *bookmark in bookmarks) {
+        [sheet addAction:[UIAlertAction actionWithTitle:bookmark.name style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            (void)action;
+            [[LSQuickSlots shared] setSafeZoneWithCoordinate:bookmark.coordinate
+                                                radiusMeters:[LSQuickSlots shared].safeRadiusMeters];
+            [self.tableView reloadData];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)handleSafeZoneRadiusTapped {
+    LSQuickSlots *slots = [LSQuickSlots shared];
+    BOOL miles = LSUsesMiles([PersistenceManager shared].unitSystem);
+    NSString *unitLabel = miles ? @"ft" : @"m";
+    double shownValue = miles ? slots.safeRadiusMeters * 3.28084 : slots.safeRadiusMeters;
+
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Safe Zone Radius"
+                                                                   message:[NSString stringWithFormat:@"Enter the distance in %@.", unitLabel]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeDecimalPad;
+        field.text = [NSString stringWithFormat:@"%.0f", shownValue];
+        field.placeholder = unitLabel;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        (void)action;
+        double entered = [alert.textFields.firstObject.text doubleValue];
+        double meters = miles ? entered / 3.28084 : entered;
+        if (meters <= 0.0) meters = miles ? 45.72 : 150.0;
+        if (slots.hasSafeCoordinate) {
+            [slots setSafeZoneWithCoordinate:slots.safeCoordinate radiusMeters:meters];
+        } else {
+            [slots setSafeRadiusMeters:meters];
+        }
+        [self.tableView reloadData];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)handleJoystickTapped {
+    [self ls_playTaptic:UIImpactFeedbackStyleMedium];
+    [self dismissViewControllerAnimated:YES completion:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [LSOverlayManager showJoystick];
+    });
+}
+
+- (void)showSimpleAlertWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Document picker (tracks & backups)
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    (void)controller;
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    if (!data) return;
+    if (self.importKind == 1) {
+        self.importKind = 0;
+        [self ls_confirmBackupRestore:data];
+        return;
+    }
+    NSString *error = nil;
+    LSTrack *track = [LSTrackIO trackFromData:data fileName:url.lastPathComponent error:&error];
+    LSRoutePlan *plan = [LSRoutePlan planFromTrack:track];
+    if (!plan) {
+        [self showSimpleAlertWithTitle:@"Import failed" message:error ?: @"The file contains no usable route points."];
+        return;
+    }
+    plan.name = url.URLByDeletingPathExtension.lastPathComponent ?: @"Imported Track";
+    self.routePlan = plan;
+    self.startAnnotation.coordinate = plan.stops.firstObject.coordinate;
+    self.destinationAnnotation.coordinate = plan.stops.lastObject.coordinate;
+    [self ls_syncStopAnnotations];
+    self.panelTab = LSMapPickerPanelTabRoute;
+    self.coordinateMode = LSMapPickerCoordinateModeRoute;
+    self.panelTabSegment.selectedSegmentIndex = 1;
+    [self updatePanelTabVisibility];
+    [self.tableView reloadData];
 }
 
 @end

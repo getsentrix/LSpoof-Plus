@@ -85,6 +85,20 @@ BOOL LSInstallInstanceHookWithIMP(Class cls, SEL originalSelector, SEL hookSelec
     return YES;
 }
 
+BOOL LSExchangeInstanceMethodsOnce(Class cls, SEL originalSelector, SEL swappedSelector) {
+    if (!cls || !originalSelector || !swappedSelector) return NO;
+    static char lsOnceMarkerKey;
+    @synchronized (cls) {
+        if (objc_getAssociatedObject(cls, &lsOnceMarkerKey)) return NO;
+        Method originalMethod = class_getInstanceMethod(cls, originalSelector);
+        Method swappedMethod = class_getInstanceMethod(cls, swappedSelector);
+        if (!originalMethod || !swappedMethod) return NO;
+        objc_setAssociatedObject(cls, &lsOnceMarkerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        method_exchangeImplementations(originalMethod, swappedMethod);
+        return YES;
+    }
+}
+
 BOOL LSInstallInstanceHook(Class cls, SEL originalSelector, SEL hookSelector, Class templateClass) {
     if (!templateClass) {
         return NO;

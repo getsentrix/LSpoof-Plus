@@ -6,6 +6,7 @@ static NSString * const kBookmarkNameKey = @"LSBMName";
 static NSString * const kBookmarkLatitudeKey = @"LSBMLat";
 static NSString * const kBookmarkLongitudeKey = @"LSBMLon";
 static NSString * const kBookmarkDateKey = @"LSBMDate";
+static NSString * const kBookmarkRadiusKey = @"LSBMRadius";
 static const NSUInteger kLSMaxBookmarks = 50;
 
 @implementation LSBookmark
@@ -36,7 +37,8 @@ static const NSUInteger kLSMaxBookmarks = 50;
         kBookmarkNameKey: self.name ?: @"",
         kBookmarkLatitudeKey: @(self.coordinate.latitude),
         kBookmarkLongitudeKey: @(self.coordinate.longitude),
-        kBookmarkDateKey: [formatter stringFromDate:self.createdAt ?: [NSDate date]]
+        kBookmarkDateKey: [formatter stringFromDate:self.createdAt ?: [NSDate date]],
+        kBookmarkRadiusKey: @(self.wanderRadiusOverride)
     };
 }
 
@@ -61,6 +63,9 @@ static const NSUInteger kLSMaxBookmarks = 50;
         if (parsedDate) {
             bookmark.createdAt = parsedDate;
         }
+    }
+    if ([dictionary[kBookmarkRadiusKey] respondsToSelector:@selector(doubleValue)]) {
+        bookmark.wanderRadiusOverride = [dictionary[kBookmarkRadiusKey] doubleValue];
     }
 
     return bookmark;
@@ -140,6 +145,23 @@ static const NSUInteger kLSMaxBookmarks = 50;
     }
 }
 
+- (nullable LSBookmark *)bookmarkNearCoordinate:(CLLocationCoordinate2D)coordinate {
+    if (!CLLocationCoordinate2DIsValid(coordinate)) return nil;
+    @synchronized (self) {
+        [self loadIfNeeded];
+        CLLocation *target = [[CLLocation alloc] initWithLatitude:coordinate.latitude longitude:coordinate.longitude];
+        LSBookmark *best = nil;
+        double bestDistance = 150.0;
+        for (LSBookmark *bookmark in self.bookmarks) {
+            CLLocation *location = [[CLLocation alloc] initWithLatitude:bookmark.coordinate.latitude
+                                                            longitude:bookmark.coordinate.longitude];
+            double distance = [location distanceFromLocation:target];
+            if (distance < bestDistance) { bestDistance = distance; best = bookmark; }
+        }
+        return best;
+    }
+}
+
 - (void)removeBookmarkAtIndex:(NSUInteger)index {
     @synchronized(self) {
         [self loadIfNeeded];
@@ -171,6 +193,56 @@ static const NSUInteger kLSMaxBookmarks = 50;
         LSBookmark *bookmark = self.bookmarks[from];
         [self.bookmarks removeObjectAtIndex:from];
         [self.bookmarks insertObject:bookmark atIndex:to];
+        [self persistLocked];
+    }
+}
+
+- (void)updateBookmarkAtIndex:(NSUInteger)index
+                         name:(NSString *)name
+                   coordinate:(CLLocationCoordinate2D)coordinate
+            wanderRadiusOverride:(double)radiusOverride {
+    @synchronized (self) {
+        [self loadIfNeeded];
+        if (index >= self.bookmarks.count || !CLLocationCoordinate2DIsValid(coordinate)) return;
+        LSBookmark *bookmark = self.bookmarks[index];
+        bookmark.name = name.length > 0 ? [name copy] : bookmark.name;
+        bookmark.coordinate = coordinate;
+        bookmark.wanderRadiusOverride = radiusOverride;
+        [self persistLocked];
+    }
+}
+
+- (NSArray<NSDictionary *> *)bookmarksArchive {
+    @synchronized (self) {
+        [self loadIfNeeded];
+        NSMutableArray *archive = [NSMutableArray arrayWithCapacity:self.bookmarks.count];
+        for (LSBookmark *bookmark in self.bookmarks) {
+            [archive addObject:[bookmark dictionaryRepresentation]];
+        }
+        return [archive copy];
+    }
+}
+
+- (void)replaceBookmarksFromArchive:(NSArray<NSDictionary *> *)archive merge:(BOOL)merge {
+    @synchronized (self) {
+        [self loadIfNeeded];
+        if (!merge) [self.bookmarks removeAllObjects];
+        for (id entry in archive) {
+            LSBookmark *bookmark = [LSBookmark bookmarkFromDictionary:entry];
+            if (!bookmark) continue;
+            BOOL duplicate = NO;
+            for (LSBookmark *existing in self.bookmarks) {
+                if ([existing.name isEqualToString:bookmark.name] &&
+                    fabs(existing.coordinate.latitude - bookmark.coordinate.latitude) < 1e-6 &&
+                    fabs(existing.coordinate.longitude - bookmark.coordinate.longitude) < 1e-6) {
+                    duplicate = YES;
+                    break;
+                }
+            }
+            if (!duplicate && self.bookmarks.count < kLSMaxBookmarks) {
+                [self.bookmarks addObject:bookmark];
+            }
+        }
         [self persistLocked];
     }
 }

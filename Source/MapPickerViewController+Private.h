@@ -1,5 +1,6 @@
 #import "MapPickerViewController.h"
 #import "RouteSimulator.h"
+#import "LSRoutePlan.h"
 
 #import <MapKit/MapKit.h>
 
@@ -23,9 +24,31 @@ typedef NS_ENUM(NSInteger, LSRoutePlacementPhase) {
     LSRoutePlacementPhaseDestination = 1
 };
 
+typedef NS_ENUM(NSInteger, LSPlusRouteSection) {
+    LSPlusRouteSectionWaypoints = 0,
+    LSPlusRouteSectionControls = 1,
+    LSPlusRouteSectionMotionSpeed = 2,
+    LSPlusRouteSectionTools = 3,
+    LSPlusRouteSectionCount = 4
+};
+
+typedef NS_ENUM(NSInteger, LSWaypointRowKind) {
+    LSWaypointRowStart = 0,
+    LSWaypointRowStop,
+    LSWaypointRowStopPath,
+    LSWaypointRowStopWait,
+    LSWaypointRowStopPlace,
+    LSWaypointRowGarageFloor,
+    LSWaypointRowGarageDirection,
+    LSWaypointRowDestination,
+    LSWaypointRowAddStop,
+    LSWaypointRowClearRoute
+};
+
 typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
     LSRouteWaypointTargetStart = 0,
-    LSRouteWaypointTargetDestination = 1
+    LSRouteWaypointTargetDestination = 1,
+    LSRouteWaypointTargetStop = 2
 };
 
 @interface LSStartAnnotation : MKPointAnnotation
@@ -34,10 +57,14 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @interface LSDestinationAnnotation : MKPointAnnotation
 @end
 
+@interface LSRouteStopAnnotation : MKPointAnnotation
+@property (nonatomic, assign) NSUInteger stopIndex;
+@end
+
 @interface LSSimulationVehicleAnnotation : MKPointAnnotation
 @end
 
-@interface MapPickerViewController () <UIGestureRecognizerDelegate, UITextFieldDelegate>
+@interface MapPickerViewController () <UIGestureRecognizerDelegate, UITextFieldDelegate, UIDocumentPickerDelegate>
 
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIView *tableHeaderContainer;
@@ -62,6 +89,7 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @property (nonatomic, strong) NSLayoutConstraint *coordinateModeHeightConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *coordinateModeBottomConstraint;
 @property (nonatomic, assign) BOOL searchSuggestionsVisible;
+@property (nonatomic, assign) NSUInteger searchQueryGeneration;
 @property (nonatomic, strong) UIView *mapContainer;
 @property (nonatomic, strong) MKMapView *mapView;
 @property (nonatomic, strong) UILabel *mapHintLabel;
@@ -115,6 +143,18 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @property (nonatomic, strong) UITableViewCell *fluctuationRadiusCell;
 @property (nonatomic, strong) UITableViewCell *keepLastSpoofCell;
 @property (nonatomic, strong) UITableViewCell *showRealLocationCell;
+@property (nonatomic, strong) UITableViewCell *wanderPatternCell;
+@property (nonatomic, strong) UITableViewCell *unitsCell;
+@property (nonatomic, strong) UITableViewCell *floatingButtonCell;
+@property (nonatomic, strong) UISwitch *floatingButtonSwitch;
+@property (nonatomic, strong) UITableViewCell *autoReturnCell;
+@property (nonatomic, strong) UISwitch *autoReturnSwitch;
+@property (nonatomic, strong) UITableViewCell *safeZoneCell;
+@property (nonatomic, strong) UITableViewCell *safeZoneRadiusCell;
+@property (nonatomic, strong) UITableViewCell *autoReturnBackgroundCell;
+@property (nonatomic, strong) UISwitch *autoReturnBackgroundSwitch;
+@property (nonatomic, strong) UITableViewCell *scheduleLocationCell;
+@property (nonatomic, strong) UITableViewCell *joystickCell;
 @property (nonatomic, strong) UITableViewCell *applyButtonCell;
 @property (nonatomic, strong) UITableViewCell *stopButtonCell;
 @property (nonatomic, strong) UITableViewCell *cancelButtonCell;
@@ -126,6 +166,7 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @property (nonatomic, strong) UITableViewCell *routeDestCell;
 @property (nonatomic, strong) UILabel *routeDestSubLabel;
 @property (nonatomic, strong) UITableViewCell *routeGetDirectionsCell;
+@property (nonatomic, strong) UITableViewCell *routeStartRouteCell;
 @property (nonatomic, strong) UITableViewCell *routeTransportCell;
 @property (nonatomic, strong) UITableViewCell *routeCustomSpeedCell;
 @property (nonatomic, strong) UITableViewCell *routePlaybackCell;
@@ -137,6 +178,30 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @property (nonatomic, copy, nullable) NSString *destinationWaypointName;
 @property (nonatomic, assign) BOOL isRouteWaypointSearching;
 @property (nonatomic, assign) LSRouteWaypointTarget routeSearchTarget;
+@property (nonatomic, assign) NSUInteger targetStopIndex;
+@property (nonatomic, assign) NSInteger expandedStopIndex;
+@property (nonatomic, assign) BOOL motionExpanded;
+@property (nonatomic, assign) BOOL isAwaitingStopPin;
+@property (nonatomic, assign) BOOL isDrawingDirectPath;
+@property (nonatomic, assign) NSUInteger drawnLegIndex;
+@property (nonatomic, strong) NSMutableArray<CLLocation *> *drawnPathPoints;
+@property (nonatomic, strong) NSMutableArray<CLLocation *> *drawRawPoints;
+@property (nonatomic, strong, nullable) MKPolyline *drawnPathOverlay;
+@property (nonatomic, strong) UIButton *drawUndoButton;
+@property (nonatomic, strong) UIButton *drawDoneButton;
+@property (nonatomic, strong) UIPanGestureRecognizer *drawPanGesture;
+@property (nonatomic, strong) NSArray<CLLocation *> *snappedRoadCoords;
+@property (nonatomic, assign) BOOL isSnappedToRoad;
+@property (nonatomic, assign) NSUInteger snapRevision;
+@property (nonatomic, assign) NSUInteger lastSnapRequestCount;
+@property (nonatomic, assign) NSTimeInterval appleExpectedTravelTime;
+typedef NS_ENUM(NSInteger, LSActivePlacementTarget) {
+    LSActivePlacementNone = -1,
+    LSActivePlacementStart = 0,
+    LSActivePlacementDestination = 1
+};
+
+@property (nonatomic, assign) LSActivePlacementTarget activePlacementTarget;
 
 @property (nonatomic, strong) MKPointAnnotation *pinAnnotation;
 @property (nonatomic, strong, nullable) LSStartAnnotation *startAnnotation;
@@ -152,6 +217,13 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @property (nonatomic, strong) UIActivityIndicatorView *routeSpinner;
 @property (nonatomic, strong) UIButton *pauseRouteButton;
 @property (nonatomic, strong) UIButton *stopRouteButton;
+@property (nonatomic, strong) UIButton *slowerRouteButton;
+@property (nonatomic, strong) UIButton *fasterRouteButton;
+@property (nonatomic, strong) UIButton *holdRouteButton;
+@property (nonatomic, strong) UILabel *playbackStatusLabel;
+@property (nonatomic, strong) UITableViewCell *routeSecondaryControlsCell;
+@property (nonatomic, strong) UITableViewCell *speedVariationCell;
+@property (nonatomic, strong) UILabel *speedVariationValueLabel;
 
 @property (nonatomic, assign) CLLocationCoordinate2D selectedCoordinate;
 @property (nonatomic, assign) BOOL hasSelectedCoordinate;
@@ -160,7 +232,22 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @property (nonatomic, assign) LSMapPickerPanelTab panelTab;
 @property (nonatomic, assign) LSMapPickerCoordinateMode coordinateMode;
 @property (nonatomic, assign) BOOL bookmarksEditMode;
-@property (nonatomic, readonly) UITraitCollection *traitCollection;
+@property (nonatomic, copy, nullable) NSString *bookmarkFilter;
+@property (nonatomic, strong, nullable) LSRoutePlan *routePlan;
+@property (nonatomic, assign) NSInteger importKind;
+@property (nonatomic, assign) BOOL lsStateRefreshPending;
+@property (nonatomic, assign) BOOL lastSimulatingState;
+@property (nonatomic, assign) NSInteger lastRouteToolsRowCount;
+@property (nonatomic, strong, nullable) NSTimer *playbackRefreshTimer;
+@property (nonatomic, copy, nullable) NSString *lastStatusLabelText;
+@property (nonatomic, strong, nullable) NSDate *coordinateCommitDate;
+@property (nonatomic, assign) CGFloat lastAppliedHeaderWidth;
+@property (nonatomic, strong) NSMutableSet<NSString *> *pendingRecentGeocodeKeys;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, UIView *> *bookmarkHeaderCache;
+@property (nonatomic, copy) NSString *bookmarkHeaderCacheKey;
+@property (nonatomic, copy, nullable) NSString *lastHeaderLayoutSignature;
+@property (nonatomic, assign) NSInteger lastAppliedAppearanceStyle;
+
 
 + (UIImage *)systemImageNamedWithFallback:(NSString *)name configuration:(nullable UIImageConfiguration *)config;
 + (UIView *)iconBadgeWithSymbolName:(NSString *)symbolName backgroundColor:(UIColor *)bgColor;
@@ -181,6 +268,9 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
                    symbolSize:(CGFloat)symbolSize
                          font:(UIFont *)font
               foregroundColor:(UIColor *)fgColor;
++ (void)updateActionButton:(UIButton *)button
+                     title:(NSString *)title
+                symbolName:(nullable NSString *)symbolName;
 + (void)refreshActionButton:(UIButton *)button
             foregroundColor:(UIColor *)fgColor
             traitCollection:(nullable UITraitCollection *)traitCollection;
@@ -225,6 +315,7 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 - (void)handleCheckForUpdatesTapped;
 - (void)handleDarkModeToggled:(UISwitch *)sender;
 - (void)handleThemeChanged:(UISegmentedControl *)sender;
+- (void)showSimpleAlertWithTitle:(NSString *)title message:(NSString *)message;
 - (void)updateDriftRadiusOverlay;
 - (void)ls_updateTableHeaderLayout;
 - (void)hideSearchSuggestions;
@@ -236,6 +327,8 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @interface MapPickerViewController (LSRouteUI) <LSRouteSimulatorDelegate>
 
 - (void)buildRouteControls;
+- (void)ls_updateRoutePlaybackCell;
+- (void)ls_updateRouteWaypointLabels;
 - (void)handleGetRouteTapped;
 - (void)handleSnapStartToCurrentLocation;
 - (void)handleSearchStartTapped;
@@ -245,6 +338,9 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 - (void)applyRouteWaypointCoordinate:(CLLocationCoordinate2D)coord name:(nullable NSString *)name forTarget:(LSRouteWaypointTarget)target;
 - (void)dismissCustomSpeedKeyboard;
 - (void)ls_handleRouteMapTap:(CLLocationCoordinate2D)coordinate;
+- (void)handleDrawPan:(UIPanGestureRecognizer *)gesture;
+- (void)ls_applyRoadSnapToStroke;
+- (void)ls_requestRoadSnapForStroke;
 - (void)updateCoordinateModeVisibility;
 - (void)restoreSimulationUIIfNeeded;
 - (void)restoreRouteUIFromSimulator;
@@ -252,11 +348,15 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 - (nullable MKAnnotationView *)ls_viewForRouteAnnotation:(id<MKAnnotation>)annotation;
 - (void)ls_routeAnnotationDragEnded:(MKAnnotationView *)view;
 
+- (NSDictionary *)ls_waypointDescriptorForRow:(NSInteger)row;
 - (NSInteger)ls_routeNumberOfSections;
 - (NSInteger)ls_routeNumberOfRowsInSection:(NSInteger)section;
 - (nullable NSString *)ls_routeTitleForHeaderInSection:(NSInteger)section;
 - (UITableViewCell *)ls_routeCellForRowAtIndexPath:(NSIndexPath *)indexPath;
 - (void)ls_routeDidSelectRowAtIndexPath:(NSIndexPath *)indexPath;
+- (void)ls_startPlaybackRefreshTimer;
+- (void)ls_stopPlaybackRefreshTimer;
+- (void)ls_reloadCellContainingView:(UIView *)view;
 - (void)ls_refreshRouteNeumorphicStyles;
 - (void)ls_refreshRouteNeumorphicStylesForTraitCollection:(nullable UITraitCollection *)traitCollection;
 
@@ -284,6 +384,38 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 - (void)ls_refreshBookmarksNeumorphicStyles;
 - (void)ls_refreshBookmarksNeumorphicStylesForTraitCollection:(nullable UITraitCollection *)traitCollection;
 
+@end
+
+@interface MapPickerViewController (LSBackupUI)
+- (void)ls_presentBackupMenu;
+- (void)ls_confirmBackupRestore:(NSData *)data;
+@end
+
+@interface MapPickerViewController (LSRouteTools)
+- (LSRoutePlan *)ls_currentRoutePlan;
+- (void)ls_startRoute;
+- (void)ls_clearRouteToFresh;
+- (void)ls_beginDrawingDirectPath;
+- (void)ls_handleDrawMapTap:(CLLocationCoordinate2D)coordinate;
+- (void)ls_finishDrawingDirectPath:(BOOL)save;
+- (void)ls_updateDrawOverlay;
+- (void)ls_addStopAnimated;
+- (void)ls_placeAwaitingStopAtCoordinate:(CLLocationCoordinate2D)coordinate;
+- (void)ls_removeStopAtIndex:(NSUInteger)index;
+- (void)ls_invalidateLegsAroundStop:(NSUInteger)index;
+- (void)ls_presentFinishInAlertForPlan:(LSRoutePlan *)plan;
+- (void)ls_syncStopAnnotations;
+- (void)ls_updateStopAnnotation:(NSUInteger)index coordinate:(CLLocationCoordinate2D)coordinate;
+- (void)ls_handleStopDragEnded:(LSRouteStopAnnotation *)annotation;
+- (void)ls_beginSearchForStopAtIndex:(NSUInteger)index;
+- (void)ls_applyStopCoordinate:(CLLocationCoordinate2D)coordinate name:(nullable NSString *)name atIndex:(NSUInteger)index;
+- (void)ls_showStopPlaceOptionsForIndex:(NSUInteger)index;
+- (void)ls_presentScheduleRouteAlert;
+- (void)ls_presentImportMenu;
+- (NSInteger)ls_routeToolsRowCount;
+- (UITableViewCell *)ls_routeToolsCellForRow:(NSInteger)row;
+- (void)ls_routeToolsDidSelectRow:(NSInteger)row;
+- (void)ls_refreshRouteTools;
 @end
 
 NS_ASSUME_NONNULL_END

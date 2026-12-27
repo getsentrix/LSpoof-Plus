@@ -21,6 +21,35 @@ static NSString * const kRecentNameKey = @"LSRecentName";
 static NSString * const kRecentDateKey = @"LSRecentDate";
 static const NSUInteger kLSMaxRecentLocations = 5;
 
+// LSpoof+ v2.0 keys
+static NSString * const kKeyUnitSystem = @"LSPlusUnitSystem";
+static NSString * const kKeyShowFloatingButton = @"LSPlusShowFloatingButton";
+static NSString * const kKeyFloatingButtonTucked = @"LSPlusFloatingButtonTucked";
+static NSString * const kKeyFloatingButtonX = @"LSPlusFloatingButtonX";
+static NSString * const kKeyFloatingButtonY = @"LSPlusFloatingButtonY";
+static NSString * const kKeyKeepRoutesBackground = @"LSPlusKeepRoutesBackground";
+static NSString * const kKeyRememberLastSelection = @"LSPlusRememberLastSelection";
+static NSString * const kKeySimulateTrafficLights = @"LSPlusSimulateTrafficLights";
+static NSString * const kKeyMotionProfile = @"LSPlusMotionProfile";
+static NSString * const kKeySmoothMotion = @"LSPlusSmoothMotion";
+static NSString * const kKeyDefaultDwell = @"LSPlusDefaultDwell";
+static NSString * const kKeyRouteSpeedKmh = @"LSPlusRouteSpeedKmh";
+static NSString * const kKeyLastRouteCheckpoint = @"LSPlusLastRouteCheckpoint";
+static NSString * const kKeySavedRouteArchives = @"LSPlusSavedRouteArchives";
+static const NSUInteger kLSMaxSavedRoutes = 50;
+
+#define LS_DEFINE_BOOL_PROP(prop, setter, key, def) \
+    - (BOOL)prop { os_unfair_lock_lock(&_lock); BOOL v = [self.defaults objectForKey:key] ? [self.defaults boolForKey:key] : (def); os_unfair_lock_unlock(&_lock); return v; } \
+    - (void)setter:(BOOL)value { os_unfair_lock_lock(&_lock); [self.defaults setBool:value forKey:key]; os_unfair_lock_unlock(&_lock); }
+
+#define LS_DEFINE_DOUBLE_PROP(prop, setter, key, def) \
+    - (double)prop { os_unfair_lock_lock(&_lock); double v = [self.defaults objectForKey:key] ? [self.defaults doubleForKey:key] : (def); os_unfair_lock_unlock(&_lock); return v; } \
+    - (void)setter:(double)value { os_unfair_lock_lock(&_lock); [self.defaults setDouble:value forKey:key]; os_unfair_lock_unlock(&_lock); }
+
+#define LS_DEFINE_INTEGER_PROP(prop, setter, key, def) \
+    - (NSInteger)prop { os_unfair_lock_lock(&_lock); NSInteger v = [self.defaults objectForKey:key] ? [self.defaults integerForKey:key] : (def); os_unfair_lock_unlock(&_lock); return v; } \
+    - (void)setter:(NSInteger)value { os_unfair_lock_lock(&_lock); [self.defaults setInteger:value forKey:key]; os_unfair_lock_unlock(&_lock); }
+
 @interface PersistenceManager () {
     os_unfair_lock _lock;
 }
@@ -43,6 +72,65 @@ static const NSUInteger kLSMaxRecentLocations = 5;
 @implementation PersistenceManager
 
 @dynamic simulationWasActive, altitude, heading, fluctuationEnabled, fluctuationRadius, keepLastSpoof, showRealLocation, appearancePreference;
+@dynamic unitSystem, showFloatingButton, floatingButtonTucked, floatingButtonX, floatingButtonY;
+@dynamic keepRoutesMovingInBackground, rememberLastSelection, simulateTrafficLights, motionProfile;
+@dynamic smoothMotion, defaultDwell, routeSpeedKmh, lastRouteCheckpoint, savedRouteArchives;
+
+- (LSUnitSystem)unitSystem {
+    os_unfair_lock_lock(&_lock);
+    LSUnitSystem value = [self.defaults objectForKey:kKeyUnitSystem] ? (LSUnitSystem)[self.defaults integerForKey:kKeyUnitSystem] : LSUnitSystemAutomatic;
+    os_unfair_lock_unlock(&_lock);
+    return value;
+}
+
+- (void)setUnitSystem:(LSUnitSystem)unitSystem {
+    os_unfair_lock_lock(&_lock);
+    [self.defaults setInteger:(NSInteger)unitSystem forKey:kKeyUnitSystem];
+    os_unfair_lock_unlock(&_lock);
+}
+
+LS_DEFINE_BOOL_PROP(showFloatingButton, setShowFloatingButton, kKeyShowFloatingButton, YES)
+LS_DEFINE_BOOL_PROP(floatingButtonTucked, setFloatingButtonTucked, kKeyFloatingButtonTucked, NO)
+LS_DEFINE_DOUBLE_PROP(floatingButtonX, setFloatingButtonX, kKeyFloatingButtonX, 0.92)
+LS_DEFINE_DOUBLE_PROP(floatingButtonY, setFloatingButtonY, kKeyFloatingButtonY, 0.72)
+LS_DEFINE_BOOL_PROP(keepRoutesMovingInBackground, setKeepRoutesMovingInBackground, kKeyKeepRoutesBackground, NO)
+LS_DEFINE_BOOL_PROP(rememberLastSelection, setRememberLastSelection, kKeyRememberLastSelection, YES)
+LS_DEFINE_BOOL_PROP(simulateTrafficLights, setSimulateTrafficLights, kKeySimulateTrafficLights, NO)
+LS_DEFINE_INTEGER_PROP(motionProfile, setMotionProfile, kKeyMotionProfile, 1)
+LS_DEFINE_BOOL_PROP(smoothMotion, setSmoothMotion, kKeySmoothMotion, YES)
+LS_DEFINE_DOUBLE_PROP(defaultDwell, setDefaultDwell, kKeyDefaultDwell, 0.0)
+LS_DEFINE_DOUBLE_PROP(routeSpeedKmh, setRouteSpeedKmh, kKeyRouteSpeedKmh, 50.0)
+
+- (NSDictionary *)lastRouteCheckpoint {
+    os_unfair_lock_lock(&_lock);
+    NSDictionary *checkpoint = [self.defaults dictionaryForKey:kKeyLastRouteCheckpoint];
+    os_unfair_lock_unlock(&_lock);
+    return checkpoint;
+}
+
+- (void)setLastRouteCheckpoint:(NSDictionary *)checkpoint {
+    os_unfair_lock_lock(&_lock);
+    if ([checkpoint isKindOfClass:[NSDictionary class]]) {
+        [self.defaults setObject:checkpoint forKey:kKeyLastRouteCheckpoint];
+    } else {
+        [self.defaults removeObjectForKey:kKeyLastRouteCheckpoint];
+    }
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (NSArray<NSDictionary *> *)savedRouteArchives {
+    os_unfair_lock_lock(&_lock);
+    NSArray *stored = [self.defaults arrayForKey:kKeySavedRouteArchives];
+    os_unfair_lock_unlock(&_lock);
+    return [stored isKindOfClass:[NSArray class]] ? stored : @[];
+}
+
+- (void)setSavedRouteArchives:(NSArray<NSDictionary *> *)archives {
+    os_unfair_lock_lock(&_lock);
+    NSArray *clean = [archives isKindOfClass:[NSArray class]] ? [archives subarrayWithRange:NSMakeRange(0, MIN(archives.count, kLSMaxSavedRoutes))] : @[];
+    [self.defaults setObject:clean forKey:kKeySavedRouteArchives];
+    os_unfair_lock_unlock(&_lock);
+}
 
 + (instancetype)shared {
     static PersistenceManager *instance = nil;
@@ -151,8 +239,10 @@ static const NSUInteger kLSMaxRecentLocations = 5;
         os_unfair_lock_unlock(&_lock);
         return coord;
     }
+    // No hardcoded fallback location: fall back to the phone's real fix, if known.
+    CLLocationCoordinate2D real = self.hasRealCoordinate ? self.lastRealCoordinate : kCLLocationCoordinate2DInvalid;
     os_unfair_lock_unlock(&_lock);
-    return CLLocationCoordinate2DMake(37.7749, -122.4194);
+    return real;
 }
 
 - (BOOL)hasStoredCoordinate {
@@ -279,6 +369,8 @@ static const NSUInteger kLSMaxRecentLocations = 5;
     if (pref == LSAppearancePreferenceDark) return YES;
     if (pref == LSAppearancePreferenceLight) return NO;
     if (@available(iOS 13.0, *)) {
+        // Use the OS screen trait: host apps can force a light/dark override on their
+        // own window, which must not override the device's System appearance.
         return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     }
     return NO;
@@ -429,6 +521,95 @@ static const NSUInteger kLSMaxRecentLocations = 5;
     [self.defaults removeObjectForKey:kKeyLongitude];
     [self.defaults setBool:NO forKey:kKeySimulationWasActive];
     [self.defaults setBool:NO forKey:kKeyKeepLastSpoof];
+    os_unfair_lock_unlock(&_lock);
+}
+
+#pragma mark - LSpoof+ v2.0 backup & data helpers
+
+- (NSDictionary *)settingsSnapshot {
+    NSArray<NSString *> *keys = @[
+        kKeyAltitude, kKeyHeading, kKeyFluctuationEnabled, kKeyFluctuationRadius,
+        kKeyKeepLastSpoof, kKeyShowRealLocation, kKeyAppearancePreference,
+        kKeyUnitSystem, kKeyShowFloatingButton, kKeyFloatingButtonTucked,
+        kKeyFloatingButtonX, kKeyFloatingButtonY, kKeyKeepRoutesBackground,
+        kKeyRememberLastSelection, kKeySimulateTrafficLights, kKeyMotionProfile,
+        kKeySmoothMotion, kKeyDefaultDwell, kKeyRouteSpeedKmh
+    ];
+    NSMutableDictionary *snapshot = [NSMutableDictionary dictionaryWithCapacity:keys.count];
+    os_unfair_lock_lock(&_lock);
+    for (NSString *key in keys) {
+        id value = [self.defaults objectForKey:key];
+        if (value) snapshot[key] = value;
+    }
+    os_unfair_lock_unlock(&_lock);
+    return [snapshot copy];
+}
+
+- (void)applySettingsSnapshot:(NSDictionary *)snapshot {
+    if (![snapshot isKindOfClass:[NSDictionary class]]) return;
+    os_unfair_lock_lock(&_lock);
+    for (NSString *key in snapshot) {
+        id value = snapshot[key];
+        if (value) [self.defaults setObject:value forKey:key];
+    }
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)replaceRecentLocations:(NSArray<NSDictionary *> *)recents {
+    os_unfair_lock_lock(&_lock);
+    [self.cachedRecents removeAllObjects];
+    for (id entry in recents) {
+        if ([entry isKindOfClass:[NSDictionary class]]) [self.cachedRecents addObject:entry];
+    }
+    while (self.cachedRecents.count > kLSMaxRecentLocations) {
+        [self.cachedRecents removeLastObject];
+    }
+    self.recentsLoaded = YES;
+    [self.defaults setObject:[self.cachedRecents copy] forKey:kKeyRecentLocations];
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)mergeRecentLocations:(NSArray<NSDictionary *> *)recents {
+    os_unfair_lock_lock(&_lock);
+    [self reloadRecentsLocked];
+    for (id entry in recents) {
+        if (![entry isKindOfClass:[NSDictionary class]]) continue;
+        double lat = [entry[kRecentLatitudeKey] doubleValue];
+        double lon = [entry[kRecentLongitudeKey] doubleValue];
+        BOOL duplicate = NO;
+        for (NSDictionary *existing in self.cachedRecents) {
+            if (fabs([existing[kRecentLatitudeKey] doubleValue] - lat) < 1e-6 &&
+                fabs([existing[kRecentLongitudeKey] doubleValue] - lon) < 1e-6) {
+                duplicate = YES;
+                break;
+            }
+        }
+        if (!duplicate) [self.cachedRecents addObject:entry];
+    }
+    while (self.cachedRecents.count > kLSMaxRecentLocations) {
+        [self.cachedRecents removeLastObject];
+    }
+    [self.defaults setObject:[self.cachedRecents copy] forKey:kKeyRecentLocations];
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)replaceSavedRouteArchives:(NSArray<NSDictionary *> *)archives merge:(BOOL)merge {
+    os_unfair_lock_lock(&_lock);
+    NSMutableArray *result = merge ? [[self.defaults arrayForKey:kKeySavedRouteArchives] mutableCopy] ?: [NSMutableArray array] : [NSMutableArray array];
+    for (id entry in archives) {
+        if (![entry isKindOfClass:[NSDictionary class]]) continue;
+        NSString *name = entry[@"name"];
+        BOOL duplicate = NO;
+        for (NSDictionary *existing in result) {
+            if ([existing[@"name"] isKindOfClass:[NSString class]] &&
+                [name isKindOfClass:[NSString class]] && [existing[@"name"] isEqualToString:name]) {
+                duplicate = YES;
+                break;
+            }
+        }
+        if (!duplicate && result.count < kLSMaxSavedRoutes) [result addObject:entry];
+    }
+    [self.defaults setObject:[result copy] forKey:kKeySavedRouteArchives];
     os_unfair_lock_unlock(&_lock);
 }
 
