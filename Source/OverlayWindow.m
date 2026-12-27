@@ -5,6 +5,7 @@
 #import "LSHooking.h"
 #import "LSUpdateChecker.h"
 #import "LSFloatingButton.h"
+#import "LSMiniPlayer.h"
 #import "LSJoystickView.h"
 #import "LSQuickSlots.h"
 #import "LSScheduler.h"
@@ -40,6 +41,7 @@ static os_log_t ls_overlayLog = NULL;
 + (instancetype)shared;
 @property (nonatomic, assign) BOOL installed;
 @property (nonatomic, strong, nullable) LSFloatingButton *floatingButton;
+@property (nonatomic, strong, nullable) LSMiniPlayer *miniPlayer;
 @property (nonatomic, strong, nullable) LSJoystickView *joystickView;
 @end
 
@@ -271,6 +273,10 @@ static UIViewController *LSHostTopViewController(void) {
     LSCancelThreeFingerHoldTimer();
     if (wasVisible && !visible) {
         [[self shared].floatingButton reappearAfterPickerClose];
+        [[self shared].miniPlayer reappearAfterPickerClose];
+    }
+    if (!wasVisible && visible) {
+        [[self shared].miniPlayer dissolveForPickerOpen];
     }
 }
 
@@ -341,10 +347,11 @@ static UIViewController *LSHostTopViewController(void) {
                                                 object:nil];
 
     [LSScheduler shared].actionHandler = ^(LSSchedule *schedule, BOOL isStart) {
-        if (![[PersistenceManager shared] isSpoofingEnabled]) return;
+        // A schedule is an explicit opt-in at its start time: it turns spoofing on
+        // itself, so it must not be blocked by the master switch being off.
         if (isStart) {
             if (schedule.kind == LSScheduleKindLocation) {
-                [LSPlusActions applyCoordinate:schedule.coordinate name:schedule.name];
+                [LSPlusActions applyScheduledCoordinate:schedule.coordinate name:schedule.name];
             } else {
                 LSRoutePlan *plan = [LSRoutePlan planFromArchive:schedule.routeArchive];
                 if (plan) [LSPlusActions startRoutePlan:plan];
@@ -431,6 +438,7 @@ static UIViewController *LSHostTopViewController(void) {
     if (![[PersistenceManager shared] showFloatingButton]) {
         [self.floatingButton removeFromSuperview];
         self.floatingButton = nil;
+        [self.miniPlayer dismiss];
         return;
     }
     if (!self.floatingButton) {
@@ -474,10 +482,33 @@ static UIViewController *LSHostTopViewController(void) {
     manager.floatingButton.hasValidRoute = validRoute;
     manager.floatingButton.hasResumeCheckpoint = [[PersistenceManager shared] lastRouteCheckpoint] != nil;
     manager.floatingButton.hasLastLocation = [[PersistenceManager shared] recentLocations].count > 0;
-    [manager.floatingButton updateWithMode:[LSPlusActions currentSessionMode]
+    LSPlusSessionMode mode = [LSPlusActions currentSessionMode];
+    [manager.floatingButton updateWithMode:mode
                                   progress:progress
                                isRecording:[LSRouteRecorder shared].isRecording
                                waitingText:waiting];
+    [manager syncMiniPlayerWithMode:mode progress:progress waitingText:waiting];
+}
+
+- (void)syncMiniPlayerWithMode:(LSPlusSessionMode)mode
+                      progress:(double)progress
+                   waitingText:(nullable NSString *)waitingText {
+    BOOL active = (mode == LSPlusSessionModeMoving || mode == LSPlusSessionModePaused);
+    UIWindow *window = LSOverlayKeyWindow();
+    if (!active || !window || ![[PersistenceManager shared] showFloatingButton]) {
+        [self.miniPlayer dismiss];
+        return;
+    }
+    if (!self.miniPlayer || self.miniPlayer.superview != window) {
+        if (self.miniPlayer.superview == window) return;
+        [self.miniPlayer removeFromSuperview];
+        self.miniPlayer = [LSMiniPlayer showInWindow:window];
+        if (ls_mapPickerVisible || ls_isPresentingMapPicker) {
+            [self.miniPlayer dissolveForPickerOpen];
+        }
+    }
+    double speedKmh = [LSRouteSimulator shared].currentSpeedMetersPerSecond * 3.6;
+    [self.miniPlayer updateWithMode:mode progress:progress speedKmh:speedKmh waitingText:waitingText];
 }
 
 + (void)syncFloatingButtonProgress {
@@ -497,6 +528,13 @@ static UIViewController *LSHostTopViewController(void) {
         ? [NSString stringWithFormat:@"%@ %@", simulator.waitReason ?: @"Wait",
            LSFormatDuration(simulator.remainingTime)] : nil;
     [button updateProgress:progress waitingText:waiting];
+    if (manager.miniPlayer && manager.miniPlayer.visible) {
+        double speedKmh = [LSRouteSimulator shared].currentSpeedMetersPerSecond * 3.6;
+        [manager.miniPlayer updateWithMode:[LSPlusActions currentSessionMode]
+                                  progress:progress
+                                  speedKmh:speedKmh
+                               waitingText:waiting];
+    }
 }
 
 #pragma mark - LSFloatingButtonDelegate

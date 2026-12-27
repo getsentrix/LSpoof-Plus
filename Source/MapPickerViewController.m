@@ -9,6 +9,7 @@
 #import "LSPlusUI.h"
 #import "LSPlusMotion.h"
 #import "LSPlusUnits.h"
+#import "LSScheduleCenter.h"
 #import "LSQuickSlots.h"
 #import "LSScheduler.h"
 #import "LSTrackIO.h"
@@ -1589,10 +1590,10 @@ static const NSInteger kLSButtonLabelTag = 9903;
                                                        subtitle:@"Start later, stop at a time, or repeat daily"
                                                      symbolName:@"clock.fill"
                                                       tintColor:UIColor.systemBlueColor];
-    self.joystickCell = [self ls_createMenuCellWithTitle:@"Move by Hand"
-                                               subtitle:@"Joystick or game controller"
-                                             symbolName:@"gamepad.fill"
-                                              tintColor:UIColor.systemPurpleColor];
+    self.joystickCell = [self ls_createDisclosureCellWithBadgeSymbol:@"gamecontroller.fill"
+                                                         badgeColor:UIColor.systemIndigoColor
+                                                              title:@"Move by Hand"
+                                                           subtitle:@"Joystick or game controller"];
 
     self.floatingButtonSwitch = [[UISwitch alloc] init];
     self.floatingButtonSwitch.on = [PersistenceManager shared].showFloatingButton;
@@ -1689,6 +1690,50 @@ static const NSInteger kLSButtonLabelTag = 9903;
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.accessoryView = control;
+    [MapPickerViewController applyGroupedCellStyleToCell:cell traitCollection:[self ls_effectiveTraitCollection]];
+
+    UIView *badge = [MapPickerViewController iconBadgeWithSymbolName:symbol backgroundColor:color];
+    [cell.contentView addSubview:badge];
+
+    UILabel *lbl = [[UILabel alloc] init];
+    lbl.translatesAutoresizingMaskIntoConstraints = NO;
+    lbl.text = title;
+    lbl.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+    lbl.textColor = UIColor.labelColor;
+    [cell.contentView addSubview:lbl];
+
+    UILabel *sub = [[UILabel alloc] init];
+    sub.translatesAutoresizingMaskIntoConstraints = NO;
+    sub.text = subtitle;
+    sub.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
+    sub.textColor = UIColor.secondaryLabelColor;
+    sub.numberOfLines = 0;
+    sub.lineBreakMode = NSLineBreakByWordWrapping;
+    [cell.contentView addSubview:sub];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [badge.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16.0],
+        [badge.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+
+        [lbl.leadingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:12.0],
+        [lbl.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10.0],
+        [lbl.trailingAnchor constraintLessThanOrEqualToAnchor:cell.contentView.trailingAnchor constant:-8.0],
+
+        [sub.leadingAnchor constraintEqualToAnchor:lbl.leadingAnchor],
+        [sub.topAnchor constraintEqualToAnchor:lbl.bottomAnchor constant:2.0],
+        [sub.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10.0],
+        [sub.trailingAnchor constraintLessThanOrEqualToAnchor:cell.contentView.trailingAnchor constant:-8.0]
+    ]];
+    return cell;
+}
+
+- (UITableViewCell *)ls_createDisclosureCellWithBadgeSymbol:(NSString *)symbol
+                                                 badgeColor:(UIColor *)color
+                                                      title:(NSString *)title
+                                                   subtitle:(NSString *)subtitle {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     [MapPickerViewController applyGroupedCellStyleToCell:cell traitCollection:[self ls_effectiveTraitCollection]];
 
     UIView *badge = [MapPickerViewController iconBadgeWithSymbolName:symbol backgroundColor:color];
@@ -2691,12 +2736,18 @@ static const NSInteger kLSButtonLabelTag = 9903;
 - (void)handleMapTap:(UITapGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateEnded) return;
 
-    [self hideSearchSuggestions];
-    [self.searchBar resignFirstResponder];
-
     CGPoint point = [gesture locationInView:self.mapView];
     CLLocationCoordinate2D coordinate = [self.mapView convertPoint:point toCoordinateFromView:self.mapView];
 
+    if (self.coordinateMode == LSMapPickerCoordinateModeRoute && self.isDrawingDirectPath) {
+        // Keep draw taps instant: no suggestion dismissal, first-responder work
+        // or duplicate haptic (ls_addDrawPointAtCoordinate: handles the haptic).
+        [self ls_handleRouteMapTap:coordinate];
+        return;
+    }
+
+    [self hideSearchSuggestions];
+    [self.searchBar resignFirstResponder];
     [LSPlusHaptics impactLight];
 
     if (self.coordinateMode == LSMapPickerCoordinateModeRoute) {
@@ -2859,7 +2910,7 @@ static const NSInteger kLSButtonLabelTag = 9903;
     if (self.panelTab == LSMapPickerPanelTabSaved) return nil;
     if (self.panelTab == LSMapPickerPanelTabRoute || self.coordinateMode == LSMapPickerCoordinateModeRoute) {
         if (section == LSPlusRouteSectionControls) {
-            if (self.isDrawingDirectPath) return @"One finger paints · two fingers pan · Undo or Done when finished.";
+            if (self.isDrawingDirectPath) return @"Tap the map along the path, in order · Undo, Cancel or Done when finished.";
             if (self.isAwaitingStopPin) return @"Tap the map to place the stop pin.";
             return nil;
         }
@@ -2899,10 +2950,13 @@ static const NSInteger kLSButtonLabelTag = 9903;
                           symbolName:@"location.circle" tintColor:UIColor.systemBlueColor];
     [self ls_refreshLocationMenuCell:self.safeZoneRadiusCell title:@"Safe Zone Radius" subtitle:radiusSub
                           symbolName:@"circle.dashed" tintColor:UIColor.systemTealColor];
-    LSSchedule *schedule = [LSScheduler shared].schedule;
+    NSArray<LSSchedule *> *schedules = [[LSScheduler shared] upcomingSchedules];
     [self ls_refreshLocationMenuCell:self.scheduleLocationCell
-                               title:schedule ? @"Change Schedule" : @"Schedule Location"
-                            subtitle:schedule ? schedule.summary : @"Start later, stop at a time, or repeat daily"
+                               title:schedules.count > 0
+                                     ? [NSString stringWithFormat:@"Schedules (%lu)", (unsigned long)schedules.count]
+                                     : @"Schedule Location"
+                            subtitle:schedules.count > 0 ? schedules.firstObject.summary
+                                                         : @"Start later, stop at a time, or repeat daily"
                           symbolName:@"clock.fill" tintColor:UIColor.systemBlueColor];
 }
 
@@ -3145,98 +3199,88 @@ static const NSInteger kLSButtonLabelTag = 9903;
 }
 
 - (void)handleScheduleLocationTapped {
-    LSScheduler *scheduler = [LSScheduler shared];
-    if (scheduler.schedule) {
-        [LSPlusUI presentActionMenuFrom:self
-                                  title:@"Scheduled"
-                                message:scheduler.schedule.summary
-                                options:@[@"Change schedule", @"Cancel schedule"]
-                             completion:^(NSInteger index) {
-            if (index == 1) {
-                [scheduler cancel];
-                [self.tableView reloadData];
-            } else {
-                [self handleScheduleLocationTapped];
-            }
-        }];
-        return;
+    CLLocationCoordinate2D target = self.selectedCoordinate;
+    if (!CLLocationCoordinate2DIsValid(target) ||
+        (target.latitude == 0.0 && target.longitude == 0.0)) {
+        target = [PersistenceManager shared].spoofCoordinate;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Schedule Location"
-                                                                   message:@"Start in minutes, optional stop in minutes."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.keyboardType = UIKeyboardTypeNumberPad;
-        field.text = @"15";
-    }];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.keyboardType = UIKeyboardTypeNumberPad;
-        field.placeholder = @"Stop in (optional)";
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Schedule" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        (void)action;
-        double start = [alert.textFields[0].text doubleValue];
-        double end = [alert.textFields[1].text doubleValue];
-        if (start <= 0.0) return;
-        NSDate *startDate = [NSDate dateWithTimeIntervalSinceNow:start * 60.0];
-        NSDate *endDate = end > start ? [NSDate dateWithTimeIntervalSinceNow:end * 60.0] : nil;
-        [scheduler scheduleLocationWithName:@"Held location" coordinate:[PersistenceManager shared].spoofCoordinate
-                                      start:startDate end:endDate repeatsDaily:NO];
-        [self.tableView reloadData];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    BOOL valid = CLLocationCoordinate2DIsValid(target) &&
+                 (target.latitude != 0.0 || target.longitude != 0.0);
+    NSString *summary = valid ? LSFormatCoordinate(target) : @"Drop a pin on the map first";
+
+    LSScheduleCenterViewController *center = [[LSScheduleCenterViewController alloc]
+        initWithDefaultKind:LSScheduleKindLocation
+                       name:summary
+                 coordinate:target
+               routeArchive:nil
+             targetSummary:summary];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:center];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent,
+                                                    UISheetPresentationControllerDetent.mediumDetent];
+        nav.sheetPresentationController.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+        nav.sheetPresentationController.prefersGrabberVisible = YES;
+        nav.sheetPresentationController.preferredCornerRadius = 20.0;
+    }
+    nav.overrideUserInterfaceStyle = [self ls_effectiveTraitCollection].userInterfaceStyle;
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)handleSafeZoneLocationTapped {
     LSQuickSlots *slots = [LSQuickSlots shared];
-    NSArray<LSBookmark *> *bookmarks = [BookmarksManager shared].allBookmarks;
-    NSMutableArray *options = [NSMutableArray arrayWithObject:@"Use Real Location"];
-    if (bookmarks.count > 0) [options addObject:@"Use a Saved Bookmark"];
-    if (slots.hasSafeCoordinate) [options addObject:@"Clear Safe Zone"];
+    NSArray<LSBookmark *> *allBookmarks = [BookmarksManager shared].allBookmarks;
+    NSUInteger maxBookmarks = MIN(allBookmarks.count, 12);
+    NSArray<LSBookmark *> *bookmarks = [allBookmarks subarrayWithRange:NSMakeRange(0, maxBookmarks)];
+
+    // One action sheet only. Presenting a second UIAlertController from the
+    // completion handler of the first crashed the host app on iOS 17/18.
+    NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithObject:@"Use My Real Location"];
+    NSMutableArray<void (^)(void)> *handlers = [NSMutableArray array];
+    __weak typeof(self) weakSelf = self;
+    [handlers addObject:^{
+        typeof(self) strongSelf = weakSelf;
+        CLLocation *real = LSLastRealLocation();
+        if (!real || !CLLocationCoordinate2DIsValid(real.coordinate)) {
+            [strongSelf showSimpleAlertWithTitle:@"No real fix"
+                                        message:@"Wait for the app to receive a real GPS fix, or pick a saved bookmark."];
+            return;
+        }
+        [[LSQuickSlots shared] setSafeZoneWithCoordinate:real.coordinate
+                                            radiusMeters:[LSQuickSlots shared].safeRadiusMeters];
+        [strongSelf.tableView reloadData];
+    }];
+
+    for (LSBookmark *bookmark in bookmarks) {
+        [titles addObject:[NSString stringWithFormat:@"Use %@", bookmark.name]];
+        CLLocationCoordinate2D coord = bookmark.coordinate;
+        [handlers addObject:^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            [[LSQuickSlots shared] setSafeZoneWithCoordinate:coord
+                                                radiusMeters:[LSQuickSlots shared].safeRadiusMeters];
+            [strongSelf.tableView reloadData];
+        }];
+    }
+    if (slots.hasSafeCoordinate) {
+        [titles addObject:@"Clear Safe Zone"];
+        [handlers addObject:^{
+            typeof(self) strongSelf = weakSelf;
+            [[LSQuickSlots shared] clearSafeZone];
+            [strongSelf.tableView reloadData];
+        }];
+    }
 
     [LSPlusUI presentActionMenuFrom:self
                               title:@"Safe Zone Location"
                             message:slots.hasSafeCoordinate
                                     ? [NSString stringWithFormat:@"Current: %@", LSFormatCoordinate(slots.safeCoordinate)]
                                     : @"Spoofing turns off when your phone enters this spot."
-                            options:[options copy]
+                            options:[titles copy]
                          completion:^(NSInteger index) {
-        NSString *choice = options[index];
-        if ([choice isEqualToString:@"Use Real Location"]) {
-            CLLocation *real = LSLastRealLocation();
-            if (!real || !CLLocationCoordinate2DIsValid(real.coordinate)) {
-                [self showSimpleAlertWithTitle:@"No real fix" message:@"Wait for the app to receive a real GPS fix, or pick a saved bookmark."];
-                return;
-            }
-            [slots setSafeZoneWithCoordinate:real.coordinate radiusMeters:slots.safeRadiusMeters];
-            [self.tableView reloadData];
-        } else if ([choice isEqualToString:@"Use a Saved Bookmark"]) {
-            [self ls_presentBookmarkPickerForSafeZone];
-        } else {
-            [slots clearSafeZone];
-            [self.tableView reloadData];
-        }
+        if (index < 0 || (NSUInteger)index >= handlers.count) return;
+        handlers[(NSUInteger)index]();
     }];
-}
-
-- (void)ls_presentBookmarkPickerForSafeZone {
-    NSArray<LSBookmark *> *bookmarks = [BookmarksManager shared].allBookmarks;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Use Bookmark as Safe Zone"
-                                                                   message:@"Spoofing turns off when your real GPS reaches this saved place."
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-    sheet.popoverPresentationController.sourceView = self.view;
-    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
-                                                                self.view.bounds.size.height / 2.0, 1, 1);
-    for (LSBookmark *bookmark in bookmarks) {
-        [sheet addAction:[UIAlertAction actionWithTitle:bookmark.name style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            (void)action;
-            [[LSQuickSlots shared] setSafeZoneWithCoordinate:bookmark.coordinate
-                                                radiusMeters:[LSQuickSlots shared].safeRadiusMeters];
-            [self.tableView reloadData];
-        }]];
-    }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)handleSafeZoneRadiusTapped {

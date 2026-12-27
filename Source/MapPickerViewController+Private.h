@@ -184,16 +184,14 @@ typedef NS_ENUM(NSInteger, LSRouteWaypointTarget) {
 @property (nonatomic, assign) BOOL isAwaitingStopPin;
 @property (nonatomic, assign) BOOL isDrawingDirectPath;
 @property (nonatomic, assign) NSUInteger drawnLegIndex;
-@property (nonatomic, strong) NSMutableArray<CLLocation *> *drawnPathPoints;
+// drawRawPoints is the mutable source of truth; drawnPathPoints is an immutable snapshot.
+@property (nonatomic, strong) NSArray<CLLocation *> *drawnPathPoints;
 @property (nonatomic, strong) NSMutableArray<CLLocation *> *drawRawPoints;
 @property (nonatomic, strong, nullable) MKPolyline *drawnPathOverlay;
+@property (nonatomic, strong) NSMutableArray<id<MKOverlay>> *drawnPathOverlays;
 @property (nonatomic, strong) UIButton *drawUndoButton;
 @property (nonatomic, strong) UIButton *drawDoneButton;
-@property (nonatomic, strong) UIPanGestureRecognizer *drawPanGesture;
-@property (nonatomic, strong) NSArray<CLLocation *> *snappedRoadCoords;
-@property (nonatomic, assign) BOOL isSnappedToRoad;
-@property (nonatomic, assign) NSUInteger snapRevision;
-@property (nonatomic, assign) NSUInteger lastSnapRequestCount;
+@property (nonatomic, strong) UIButton *drawCancelButton;
 @property (nonatomic, assign) NSTimeInterval appleExpectedTravelTime;
 typedef NS_ENUM(NSInteger, LSActivePlacementTarget) {
     LSActivePlacementNone = -1,
@@ -338,9 +336,6 @@ typedef NS_ENUM(NSInteger, LSActivePlacementTarget) {
 - (void)applyRouteWaypointCoordinate:(CLLocationCoordinate2D)coord name:(nullable NSString *)name forTarget:(LSRouteWaypointTarget)target;
 - (void)dismissCustomSpeedKeyboard;
 - (void)ls_handleRouteMapTap:(CLLocationCoordinate2D)coordinate;
-- (void)handleDrawPan:(UIPanGestureRecognizer *)gesture;
-- (void)ls_applyRoadSnapToStroke;
-- (void)ls_requestRoadSnapForStroke;
 - (void)updateCoordinateModeVisibility;
 - (void)restoreSimulationUIIfNeeded;
 - (void)restoreRouteUIFromSimulator;
@@ -396,9 +391,12 @@ typedef NS_ENUM(NSInteger, LSActivePlacementTarget) {
 - (void)ls_startRoute;
 - (void)ls_clearRouteToFresh;
 - (void)ls_beginDrawingDirectPath;
-- (void)ls_handleDrawMapTap:(CLLocationCoordinate2D)coordinate;
 - (void)ls_finishDrawingDirectPath:(BOOL)save;
 - (void)ls_updateDrawOverlay;
+- (void)ls_updateDrawToolbar;
+- (void)handleDrawCancelTapped;
+- (void)ls_addDrawPointAtCoordinate:(CLLocationCoordinate2D)coordinate;
+- (void)ls_announceDrawMessage:(NSString *)message;
 - (void)ls_addStopAnimated;
 - (void)ls_placeAwaitingStopAtCoordinate:(CLLocationCoordinate2D)coordinate;
 - (void)ls_removeStopAtIndex:(NSUInteger)index;

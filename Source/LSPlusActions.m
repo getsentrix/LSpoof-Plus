@@ -42,6 +42,11 @@ static BOOL LSValidActiveRoute(void) {
 
 + (void)applyCoordinate:(CLLocationCoordinate2D)coordinate name:(NSString *)name {
     if (!LSMasterSpoofEnabled() || !CLLocationCoordinate2DIsValid(coordinate)) return;
+    [self applyScheduledCoordinate:coordinate name:name];
+}
+
++ (void)applyScheduledCoordinate:(CLLocationCoordinate2D)coordinate name:(NSString *)name {
+    if (!CLLocationCoordinate2DIsValid(coordinate)) return;
     LSRouteSimulator *simulator = [LSRouteSimulator shared];
     BOOL wasPlaying = simulator.isSimulating;
     [simulator stop];

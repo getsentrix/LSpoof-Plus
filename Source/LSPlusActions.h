@@ -13,6 +13,8 @@ FOUNDATION_EXPORT NSNotificationName const LSPlusStateDidChangeNotification;
 @interface LSPlusActions : NSObject
 + (LSPlusSessionMode)currentSessionMode;
 + (void)applyCoordinate:(CLLocationCoordinate2D)coordinate name:(nullable NSString *)name;
+/// Applied by a schedule at its start time; the schedule itself enables spoofing.
++ (void)applyScheduledCoordinate:(CLLocationCoordinate2D)coordinate name:(nullable NSString *)name;
 + (void)startRoutePlan:(LSRoutePlan *)plan;
 + (void)stopSpoofing;
 + (void)holdHere;

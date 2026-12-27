@@ -46,12 +46,15 @@ jobs:
             Source/LSPlusUnits.m \
             Source/LSPlusUI.m \
             Source/LSPlusMotion.m \
+            Source/LSScheduleCenter.m \
+            Source/LSScheduleEditor.m \
             Source/LSQuickSlots.m \
             Source/LSScheduler.m \
             Source/LSBackup.m \
             Source/LSRoutePlan.m \
             Source/LSRouteRecorder.m \
             Source/LSFloatingButton.m \
+            Source/LSMiniPlayer.m \
             Source/LSJoystickView.m \
             Source/LSPlusActions.m \
             Source/BookmarksManager.m \

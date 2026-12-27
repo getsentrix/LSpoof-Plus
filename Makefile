@@ -23,10 +23,13 @@ LocationSpoofer_FILES = \
 	Source/LSPlusMotion.m \
 	Source/LSQuickSlots.m \
 	Source/LSScheduler.m \
+	Source/LSScheduleCenter.m \
+	Source/LSScheduleEditor.m \
 	Source/LSBackup.m \
 	Source/LSRoutePlan.m \
 	Source/LSRouteRecorder.m \
 	Source/LSFloatingButton.m \
+	Source/LSMiniPlayer.m \
 	Source/LSJoystickView.m \
 	Source/LSPlusActions.m \
 	Source/BookmarksManager.m \

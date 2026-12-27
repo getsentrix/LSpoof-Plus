@@ -1,6 +1,7 @@
 // LSpoof+ v2.0 — Reusable neumorphic UIKit building blocks.
 #import "LSPlusUI.h"
 #import "PersistenceManager.h"
+#import "LSCrashGuard.h"
 
 @implementation LSNeumorphicPillView
 
@@ -292,7 +293,10 @@
         }]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [controller presentViewController:alert animated:YES completion:nil];
+    [LSCrashGuard runComponent:@"sheet" block:^{
+        if (!controller.view.window || controller.presentedViewController) return;
+        [controller presentViewController:alert animated:YES completion:nil];
+    }];
 }
 
 @end

@@ -3,7 +3,6 @@
 #import "LSPlusActions.h"
 #import "LSPlusUI.h"
 #import "LSPlusMotion.h"
-#import "LSPlusRoadSnap.h"
 #import <math.h>
 #import "PersistenceManager.h"
 #import "RouteSimulator.h"
@@ -456,8 +455,22 @@
     self.drawDoneButton.layer.cornerCurve = kCACornerCurveContinuous;
     [self.drawDoneButton addTarget:self action:@selector(handleDrawDoneTapped) forControlEvents:UIControlEventTouchUpInside];
 
+    // Tap-to-draw path bar (Undo / Done / Cancel), shown only while drawing a
+    // direct path. Map gestures stay completely native: tap adds a point, drag
+    // pans, pinch zooms.
+    self.drawCancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.drawCancelButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.drawCancelButton setTitle:@"Cancel" forState:UIControlStateNormal];
+    self.drawCancelButton.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+    self.drawCancelButton.tintColor = UIColor.systemRedColor;
+    self.drawCancelButton.backgroundColor = [MapPickerViewController neumorphicSurfaceColor];
+    self.drawCancelButton.layer.cornerRadius = 11.0;
+    self.drawCancelButton.layer.cornerCurve = kCACornerCurveContinuous;
+    [self.drawCancelButton addTarget:self action:@selector(handleDrawCancelTapped) forControlEvents:UIControlEventTouchUpInside];
+
     [self.mapContainer addSubview:self.drawUndoButton];
     [self.mapContainer addSubview:self.drawDoneButton];
+    [self.mapContainer addSubview:self.drawCancelButton];
     [NSLayoutConstraint activateConstraints:@[
         [self.drawUndoButton.trailingAnchor constraintEqualToAnchor:self.mapContainer.trailingAnchor constant:-12.0],
         [self.drawUndoButton.bottomAnchor constraintEqualToAnchor:self.mapHintLabel.topAnchor constant:-8.0],
@@ -466,22 +479,15 @@
         [self.drawDoneButton.trailingAnchor constraintEqualToAnchor:self.drawUndoButton.leadingAnchor constant:-8.0],
         [self.drawDoneButton.bottomAnchor constraintEqualToAnchor:self.drawUndoButton.bottomAnchor],
         [self.drawDoneButton.widthAnchor constraintEqualToConstant:72.0],
-        [self.drawDoneButton.heightAnchor constraintEqualToAnchor:self.drawUndoButton.heightAnchor]
+        [self.drawDoneButton.heightAnchor constraintEqualToAnchor:self.drawUndoButton.heightAnchor],
+        [self.drawCancelButton.trailingAnchor constraintEqualToAnchor:self.drawDoneButton.leadingAnchor constant:-8.0],
+        [self.drawCancelButton.bottomAnchor constraintEqualToAnchor:self.drawUndoButton.bottomAnchor],
+        [self.drawCancelButton.widthAnchor constraintEqualToConstant:72.0],
+        [self.drawCancelButton.heightAnchor constraintEqualToAnchor:self.drawUndoButton.heightAnchor]
     ]];
     self.drawUndoButton.hidden = YES;
     self.drawDoneButton.hidden = YES;
-
-    // One-finger freehand paint while drawing; two-finger pan still belongs to MKMapView.
-    self.drawPanGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleDrawPan:)];
-    self.drawPanGesture.minimumNumberOfTouches = 1;
-    self.drawPanGesture.maximumNumberOfTouches = 1;
-    self.drawPanGesture.delegate = self;
-    [self.mapView addGestureRecognizer:self.drawPanGesture];
-    for (UIGestureRecognizer *gesture in self.mapView.gestureRecognizers) {
-        if ([gesture isKindOfClass:[UIPanGestureRecognizer class]] && gesture != self.drawPanGesture) {
-            [gesture requireGestureRecognizerToFail:self.drawPanGesture];
-        }
-    }
+    self.drawCancelButton.hidden = YES;
 
     // Secondary controls cell — also built once.
     self.routeSecondaryControlsCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -660,97 +666,10 @@
     self.fetchedRoute = nil;
 }
 
-#pragma mark - Freehand paint & road snapping
-
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (gestureRecognizer == self.drawPanGesture) return self.isDrawingDirectPath;
-    return YES;
-}
-
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
-shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    (void)gestureRecognizer; (void)otherGestureRecognizer;
-    return NO;
-}
-
-- (void)handleDrawPan:(UIPanGestureRecognizer *)gesture {
-    if (!self.isDrawingDirectPath) return;
-    CGPoint point = [gesture locationInView:self.mapView];
-    CLLocationCoordinate2D coord = [self.mapView convertPoint:point toCoordinateFromView:self.mapView];
-    if (!CLLocationCoordinate2DIsValid(coord)) return;
-    CLLocation *location = [[CLLocation alloc] initWithLatitude:coord.latitude longitude:coord.longitude];
-
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        self.drawRawPoints = [NSMutableArray arrayWithObject:location];
-        self.drawnPathPoints = [NSMutableArray arrayWithObject:location];
-        self.snappedRoadCoords = @[];
-        self.isSnappedToRoad = NO;
-        self.lastSnapRequestCount = 0;
-        self.mapHintLabel.text = @"  Paint along roads · two fingers to pan  ";
-        [self ls_updateDrawOverlay];
-        return;
-    }
-    if (gesture.state == UIGestureRecognizerStateChanged) {
-        CLLocation *last = self.drawRawPoints.lastObject;
-        if (last && [last distanceFromLocation:location] < 4.0) return;
-        [self.drawRawPoints addObject:location];
-        [self ls_applyRoadSnapToStroke];
-        [self ls_updateDrawOverlay];
-        if (self.drawRawPoints.count - self.lastSnapRequestCount >= 8) {
-            [self ls_requestRoadSnapForStroke];
-        }
-        return;
-    }
-    if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled) {
-        [self ls_requestRoadSnapForStroke];
-        self.mapHintLabel.text = @"  Tap the map to draw · Undo or Done  ";
-        [LSPlusHaptics impactLight];
-    }
-}
-
-- (void)ls_requestRoadSnapForStroke {
-    NSArray<CLLocation *> *raw = [self.drawRawPoints copy];
-    if (raw.count < 2) return;
-    self.lastSnapRequestCount = raw.count;
-    NSUInteger revision = ++self.snapRevision;
-    __weak typeof(self) weakSelf = self;
-    [[LSPlusRoadSnap shared] snapCoordinates:raw completion:^(NSArray<CLLocation *> * _Nullable snapped, NSUInteger matchedCount) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf || revision != strongSelf.snapRevision || !strongSelf.isDrawingDirectPath) return;
-        strongSelf.snappedRoadCoords = matchedCount > 0 ? (snapped ?: @[]) : @[];
-        [strongSelf ls_applyRoadSnapToStroke];
-        [strongSelf ls_updateDrawOverlay];
-    }];
-}
-
-- (void)ls_applyRoadSnapToStroke {
-    NSArray<CLLocation *> *raw = self.drawRawPoints;
-    NSArray<CLLocation *> *road = self.snappedRoadCoords;
-    if (raw.count == 0) return;
-    NSMutableArray<CLLocation *> *blended = [NSMutableArray arrayWithCapacity:raw.count];
-    // Hysteresis: lock onto a nearby road (25m), hold while within 45m,
-    // release into freehand when the finger goes farther off-road.
-    const double enterThreshold = 25.0;
-    const double holdThreshold = 45.0;
-    for (NSUInteger i = 0; i < raw.count; i++) {
-        CLLocation *finger = raw[i];
-        CLLocation *snapped = (i < road.count && [road[i] isKindOfClass:[CLLocation class]]) ? road[i] : nil;
-        double distance = snapped ? [finger distanceFromLocation:snapped] : INFINITY;
-        double threshold = self.isSnappedToRoad ? holdThreshold : enterThreshold;
-        if (snapped && distance <= threshold) {
-            self.isSnappedToRoad = YES;
-            [blended addObject:snapped];
-        } else {
-            self.isSnappedToRoad = NO;
-            [blended addObject:finger];
-        }
-    }
-    self.drawnPathPoints = blended;
-}
-
 - (void)ls_handleRouteMapTap:(CLLocationCoordinate2D)coordinate {
     if (self.isDrawingDirectPath) {
-        [self ls_handleDrawMapTap:coordinate];
+        // Tap-to-draw path mode: every map tap adds the next point in order.
+        [self ls_addDrawPointAtCoordinate:coordinate];
         return;
     }
     if (self.isAwaitingStopPin) {
@@ -1981,7 +1900,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         renderer.lineDashPattern = @[@4, @4];
         return renderer;
     }
-    if (overlay == self.drawnPathOverlay) {
+    if (overlay == self.drawnPathOverlay || [self.drawnPathOverlays containsObject:overlay]) {
         MKPolylineRenderer *renderer = [[MKPolylineRenderer alloc] initWithPolyline:(MKPolyline *)overlay];
         renderer.strokeColor = UIColor.systemTealColor;
         renderer.lineWidth = 5.0;

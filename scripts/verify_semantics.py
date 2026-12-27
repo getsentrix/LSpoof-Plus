@@ -83,7 +83,10 @@ for key, owners in cat_methods.items():
 impl_names = {os.path.basename(p) for p in impls}
 makefile = read('Makefile')
 make_files = set(re.findall(r'Source/([A-Za-z0-9_+.-]+\.[cm])', makefile))
-workflow = read(os.path.join('.github', 'workflows', 'build-release.yml'))
+workflow_path = os.path.join('.github', 'workflows', 'build.yml')
+if not os.path.exists(workflow_path):
+    workflow_path = os.path.join('.github', 'workflows', 'build-release.yml')
+workflow = read(workflow_path)
 ci_files = set(re.findall(r'Source/([A-Za-z0-9_+.-]+\.[cm])', workflow))
 for name in sorted(impl_names - make_files):
     errors.append(f'Makefile is missing Source/{name}')

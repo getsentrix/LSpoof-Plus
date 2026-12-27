@@ -1,13 +1,15 @@
-// LSpoof+ v2.0 — Start/stop/daily-repeat schedules.
+// LSpoof+ v2.5 — Multi-schedule store with start/stop/daily-repeat support.
 #import "LSScheduler.h"
 
 static NSString * const kLSSuiteName = @"com.locationspoofer.dylib";
 static NSString * const kLSScheduleKey = @"LSPlusSchedule";
+static NSString * const kLSSchedulesKey = @"LSPlusSchedules";
 static const NSTimeInterval kLSLateRouteTolerance = 15.0 * 60.0;
 
 NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChangeNotification";
 
 @interface LSSchedule ()
+@property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, assign) LSScheduleKind kind;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, assign) CLLocationCoordinate2D coordinate;
@@ -23,13 +25,28 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
 - (instancetype)initWithKind:(LSScheduleKind)kind
                         name:(NSString *)name
                   coordinate:(CLLocationCoordinate2D)coordinate
-                routeArchive:(NSDictionary *)routeArchive
+                routeArchive:(nullable NSDictionary *)routeArchive
                        start:(NSDate *)start
                          end:(nullable NSDate *)end
                 repeatsDaily:(BOOL)daily
                      started:(BOOL)started {
+    return [self initWithIdentifier:[[NSUUID UUID] UUIDString]
+                               kind:kind name:name coordinate:coordinate routeArchive:routeArchive
+                              start:start end:end repeatsDaily:daily started:started];
+}
+
+- (instancetype)initWithIdentifier:(NSString *)identifier
+                              kind:(LSScheduleKind)kind
+                              name:(NSString *)name
+                        coordinate:(CLLocationCoordinate2D)coordinate
+                      routeArchive:(nullable NSDictionary *)routeArchive
+                             start:(NSDate *)start
+                               end:(nullable NSDate *)end
+                      repeatsDaily:(BOOL)daily
+                           started:(BOOL)started {
     self = [super init];
     if (self) {
+        _identifier = [identifier copy] ?: [[NSUUID UUID] UUIDString];
         _kind = kind;
         _name = [name copy] ?: @"Location";
         _coordinate = coordinate;
@@ -65,6 +82,7 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
 
 - (NSDictionary *)dictionaryRepresentation {
     NSMutableDictionary *dict = [NSMutableDictionary dictionary];
+    dict[@"identifier"] = self.identifier;
     dict[@"kind"] = @(self.kind);
     dict[@"name"] = self.name;
     dict[@"latitude"] = @(self.coordinate.latitude);
@@ -93,15 +111,17 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
     LSScheduleKind kind = [dictionary[@"kind"] integerValue] == LSScheduleKindRoute ? LSScheduleKindRoute : LSScheduleKindLocation;
     BOOL daily = [dictionary[@"repeatsDaily"] boolValue];
     BOOL started = [dictionary[@"started"] boolValue];
-    return [[LSSchedule alloc] initWithKind:kind name:name coordinate:coord routeArchive:route
-                                      start:start end:end repeatsDaily:daily started:started];
+    NSString *identifier = [dictionary[@"identifier"] isKindOfClass:[NSString class]]
+        ? dictionary[@"identifier"] : [[NSUUID UUID] UUIDString];
+    return [[LSSchedule alloc] initWithIdentifier:identifier kind:kind name:name coordinate:coord
+                                     routeArchive:route start:start end:end repeatsDaily:daily started:started];
 }
 
 @end
 
 @interface LSScheduler ()
 @property (nonatomic, strong) NSUserDefaults *defaults;
-@property (nonatomic, strong, nullable) LSSchedule *schedule;
+@property (nonatomic, strong) NSArray<LSSchedule *> *schedules;
 @property (nonatomic, strong, nullable) NSTimer *timer;
 @property (nonatomic, copy, nullable) NSString *notice;
 @property (nonatomic, assign) BOOL activated;
@@ -122,19 +142,40 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
     self = [super init];
     if (self) {
         _defaults = [[NSUserDefaults alloc] initWithSuiteName:kLSSuiteName];
+        _schedules = @[];
     }
     return self;
+}
+
+- (nullable LSSchedule *)schedule {
+    return self.schedules.firstObject;
 }
 
 - (void)activate {
     if (self.activated) return;
     self.activated = YES;
-    NSDictionary *stored = [self.defaults dictionaryForKey:kLSScheduleKey];
-    if ([stored isKindOfClass:[NSDictionary class]]) {
-        self.schedule = [LSSchedule scheduleFromDictionary:stored];
-        [self reconcileScheduleOnActivation];
+    NSMutableArray<LSSchedule *> *loaded = [NSMutableArray array];
+    id storedArray = [self.defaults arrayForKey:kLSSchedulesKey];
+    if ([storedArray isKindOfClass:[NSArray class]]) {
+        for (id entry in storedArray) {
+            LSSchedule *s = [LSSchedule scheduleFromDictionary:entry];
+            if (s) [loaded addObject:s];
+        }
+    } else {
+        // Migrate a legacy single-schedule store.
+        NSDictionary *legacy = [self.defaults dictionaryForKey:kLSScheduleKey];
+        LSSchedule *s = [LSSchedule scheduleFromDictionary:legacy];
+        if (s) [loaded addObject:s];
     }
+    self.schedules = [self sortedSchedules:loaded];
+    [self handleTick];
     [self startTimer];
+}
+
+- (NSArray<LSSchedule *> *)sortedSchedules:(NSArray<LSSchedule *> *)input {
+    return [input sortedArrayUsingComparator:^NSComparisonResult(LSSchedule *a, LSSchedule *b) {
+        return [a.startDate compare:b.startDate];
+    }];
 }
 
 - (void)startTimer {
@@ -144,12 +185,94 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
 }
 
 - (void)persist {
-    if (self.schedule) {
-        [self.defaults setObject:[self.schedule dictionaryRepresentation] forKey:kLSScheduleKey];
-    } else {
-        [self.defaults removeObjectForKey:kLSScheduleKey];
-    }
+    NSMutableArray<NSDictionary *> *entries = [NSMutableArray arrayWithCapacity:self.schedules.count];
+    for (LSSchedule *s in self.schedules) [entries addObject:[s dictionaryRepresentation]];
+    [self.defaults setObject:[entries copy] forKey:kLSSchedulesKey];
+    [self.defaults removeObjectForKey:kLSScheduleKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:LSSchedulerDidChangeNotification object:self];
+}
+
+- (NSArray<LSSchedule *> *)upcomingSchedules {
+    return self.schedules;
+}
+
+- (nullable LSSchedule *)scheduleWithIdentifier:(NSString *)identifier {
+    for (LSSchedule *s in self.schedules) {
+        if ([s.identifier isEqualToString:identifier]) return s;
+    }
+    return nil;
+}
+
+- (BOOL)addLocationScheduleWithName:(NSString *)name
+                         coordinate:(CLLocationCoordinate2D)coordinate
+                              start:(NSDate *)start
+                                end:(nullable NSDate *)end
+                       repeatsDaily:(BOOL)daily {
+    if (!CLLocationCoordinate2DIsValid(coordinate) || !start) return NO;
+    if (end && [end compare:start] != NSOrderedDescending) return NO;
+    LSSchedule *s = [[LSSchedule alloc] initWithKind:LSScheduleKindLocation name:name
+                                         coordinate:coordinate routeArchive:nil start:start end:end
+                                        repeatsDaily:daily started:NO];
+    self.schedules = [self sortedSchedules:[self.schedules arrayByAddingObject:s]];
+    [self persist];
+    [self handleTick];
+    return YES;
+}
+
+- (BOOL)addRouteScheduleWithName:(NSString *)name
+                        archive:(NSDictionary *)archive
+                          start:(NSDate *)start
+                            end:(nullable NSDate *)end
+                   repeatsDaily:(BOOL)daily {
+    if (![archive isKindOfClass:[NSDictionary class]] || !start) return NO;
+    if (end && [end compare:start] != NSOrderedDescending) return NO;
+    LSSchedule *s = [[LSSchedule alloc] initWithKind:LSScheduleKindRoute name:name
+                                         coordinate:kCLLocationCoordinate2DInvalid routeArchive:archive
+                                               start:start end:end repeatsDaily:daily started:NO];
+    self.schedules = [self sortedSchedules:[self.schedules arrayByAddingObject:s]];
+    [self persist];
+    [self handleTick];
+    return YES;
+}
+
+- (BOOL)updateScheduleWithIdentifier:(NSString *)identifier
+                                name:(nullable NSString *)name
+                               start:(NSDate *)start
+                                 end:(nullable NSDate *)end
+                        repeatsDaily:(BOOL)daily {
+    LSSchedule *existing = [self scheduleWithIdentifier:identifier];
+    if (!existing || !start) return NO;
+    if (end && [end compare:start] != NSOrderedDescending) return NO;
+    LSSchedule *updated = [[LSSchedule alloc] initWithIdentifier:existing.identifier
+                                                            kind:existing.kind
+                                                            name:name.length > 0 ? name : existing.name
+                                                      coordinate:existing.coordinate
+                                                    routeArchive:existing.routeArchive
+                                                           start:start end:end
+                                                  repeatsDaily:daily started:NO];
+    NSMutableArray<LSSchedule *> *next = [self.schedules mutableCopy];
+    [next replaceObjectAtIndex:[next indexOfObject:existing] withObject:updated];
+    self.schedules = [self sortedSchedules:next];
+    [self persist];
+    [self handleTick];
+    return YES;
+}
+
+- (void)cancelScheduleWithIdentifier:(NSString *)identifier {
+    NSMutableArray<LSSchedule *> *next = [self.schedules mutableCopy];
+    [next filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(LSSchedule *s, NSDictionary *bindings) {
+        (void)bindings;
+        return ![s.identifier isEqualToString:identifier];
+    }]];
+    if (next.count == self.schedules.count) return;
+    // If a running schedule is deleted, stop spoofing.
+    LSSchedule *removed = nil;
+    for (LSSchedule *s in self.schedules) {
+        if ([s.identifier isEqualToString:identifier]) { removed = s; break; }
+    }
+    if (removed.started && self.actionHandler) self.actionHandler(removed, NO);
+    self.schedules = next;
+    [self persist];
 }
 
 - (BOOL)scheduleLocationWithName:(NSString *)name
@@ -157,14 +280,7 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
                            start:(NSDate *)start
                              end:(nullable NSDate *)end
                     repeatsDaily:(BOOL)daily {
-    if (!CLLocationCoordinate2DIsValid(coordinate) || !start) return NO;
-    if (end && [end compare:start] != NSOrderedDescending) return NO;
-    self.schedule = [[LSSchedule alloc] initWithKind:LSScheduleKindLocation name:name
-                                          coordinate:coordinate routeArchive:nil start:start end:end
-                                        repeatsDaily:daily started:NO];
-    [self persist];
-    [self handleTick];
-    return YES;
+    return [self addLocationScheduleWithName:name coordinate:coordinate start:start end:end repeatsDaily:daily];
 }
 
 - (BOOL)scheduleRouteWithName:(NSString *)name
@@ -172,18 +288,15 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
                           start:(NSDate *)start
                             end:(nullable NSDate *)end
                    repeatsDaily:(BOOL)daily {
-    if (![archive isKindOfClass:[NSDictionary class]] || !start) return NO;
-    if (end && [end compare:start] != NSOrderedDescending) return NO;
-    self.schedule = [[LSSchedule alloc] initWithKind:LSScheduleKindRoute name:name
-                                          coordinate:kCLLocationCoordinate2DInvalid routeArchive:archive
-                                               start:start end:end repeatsDaily:daily started:NO];
-    [self persist];
-    [self handleTick];
-    return YES;
+    return [self addRouteScheduleWithName:name archive:archive start:start end:end repeatsDaily:daily];
 }
 
 - (void)cancel {
-    self.schedule = nil;
+    NSArray<LSSchedule *> *previous = self.schedules;
+    self.schedules = @[];
+    for (LSSchedule *s in previous) {
+        if (s.started && self.actionHandler) self.actionHandler(s, NO);
+    }
     [self persist];
 }
 
@@ -202,92 +315,67 @@ NSNotificationName const LSSchedulerDidChangeNotification = @"LSSchedulerDidChan
     return candidate;
 }
 
-- (void)reconcileScheduleOnActivation {
-    LSSchedule *s = self.schedule;
-    if (!s) return;
-    NSDate *now = [NSDate date];
-    if (s.started) {
-        if (s.endDate && [s.endDate compare:now] == NSOrderedAscending) {
-            [self fireStop];
-            if (s.repeatsDaily) {
-                NSDate *nextStart = [self nextDailyOccurrenceForDate:s.startDate afterDate:now];
-                NSDate *nextEnd = s.endDate ? [self nextDailyOccurrenceForDate:s.endDate afterDate:nextStart] : nil;
-                LSSchedule *repeat = [[LSSchedule alloc] initWithKind:s.kind name:s.name coordinate:s.coordinate
-                                                        routeArchive:s.routeArchive start:nextStart end:nextEnd
-                                                        repeatsDaily:YES started:NO];
-                self.schedule = repeat;
-                [self persist];
-            }
-        }
-        return;
-    }
-    if ([s.startDate compare:now] == NSOrderedDescending) return;
-    NSTimeInterval late = [now timeIntervalSinceDate:s.startDate];
-    if (late > kLSLateRouteTolerance && !s.repeatsDaily) {
-        if (s.kind == LSScheduleKindRoute) {
-            self.notice = [NSString stringWithFormat:@"Scheduled route “%@” was missed (more than 15 min late).", s.name];
-        }
-        [self cancel];
-        return;
-    }
-    if (s.repeatsDaily && late > kLSLateRouteTolerance) {
-        NSDate *nextStart = [self nextDailyOccurrenceForDate:s.startDate afterDate:now];
-        NSDate *nextEnd = s.endDate ? [self nextDailyOccurrenceForDate:s.endDate afterDate:nextStart] : nil;
-        self.schedule = [[LSSchedule alloc] initWithKind:s.kind name:s.name coordinate:s.coordinate
-                                            routeArchive:s.routeArchive start:nextStart end:nextEnd
-                                            repeatsDaily:YES started:NO];
-        [self persist];
-        return;
-    }
-    [self fireStart];
+- (LSSchedule *)copySchedule:(LSSchedule *)s
+                       start:(NSDate *)start
+                         end:(nullable NSDate *)end
+                     started:(BOOL)started {
+    return [[LSSchedule alloc] initWithIdentifier:s.identifier kind:s.kind name:s.name
+                                       coordinate:s.coordinate routeArchive:s.routeArchive
+                                            start:start end:end repeatsDaily:s.repeatsDaily started:started];
 }
 
-- (void)fireStart {
-    LSSchedule *s = self.schedule;
-    if (!s || s.started) return;
-    LSSchedule *started = [[LSSchedule alloc] initWithKind:s.kind name:s.name coordinate:s.coordinate
-                                              routeArchive:s.routeArchive start:s.startDate end:s.endDate
-                                              repeatsDaily:s.repeatsDaily started:YES];
-    self.schedule = started;
-    [self persist];
+- (void)fireStartForSchedule:(LSSchedule *)s {
     void (^handler)(LSSchedule *, BOOL) = self.actionHandler;
-    if (handler) handler(started, YES);
+    if (handler) handler(s, YES);
 }
 
-- (void)fireStop {
-    LSSchedule *s = self.schedule;
-    if (!s || !s.started) return;
+- (void)fireStopForSchedule:(LSSchedule *)s {
     void (^handler)(LSSchedule *, BOOL) = self.actionHandler;
     if (handler) handler(s, NO);
 }
 
 - (void)handleTick {
-    LSSchedule *s = self.schedule;
-    if (!s) return;
+    NSMutableArray<LSSchedule *> *next = [self.schedules mutableCopy];
+    BOOL changed = NO;
     NSDate *now = [NSDate date];
-    if (!s.started) {
-        if ([s.startDate compare:now] != NSOrderedDescending) {
+    for (NSInteger i = (NSInteger)next.count - 1; i >= 0; i--) {
+        LSSchedule *s = next[(NSUInteger)i];
+        if (!s.started) {
+            if ([s.startDate compare:now] == NSOrderedDescending) continue;
             NSTimeInterval late = [now timeIntervalSinceDate:s.startDate];
             if (late > kLSLateRouteTolerance) {
-                [self reconcileScheduleOnActivation];
-            } else {
-                [self fireStart];
+                if (s.repeatsDaily) {
+                    NSDate *nextStart = [self nextDailyOccurrenceForDate:s.startDate afterDate:now];
+                    NSDate *nextEnd = s.endDate ? [self nextDailyOccurrenceForDate:s.endDate afterDate:nextStart] : nil;
+                    next[(NSUInteger)i] = [self copySchedule:s start:nextStart end:nextEnd started:NO];
+                } else {
+                    if (s.kind == LSScheduleKindRoute) {
+                        self.notice = [NSString stringWithFormat:@"Scheduled route “%@” was missed (more than 15 min late).", s.name];
+                    }
+                    [next removeObjectAtIndex:(NSUInteger)i];
+                }
+                changed = YES;
+                continue;
             }
+            LSSchedule *started = [self copySchedule:s start:s.startDate end:s.endDate started:YES];
+            next[(NSUInteger)i] = started;
+            changed = YES;
+            [self fireStartForSchedule:started];
+        } else if (s.endDate && [s.endDate compare:now] != NSOrderedDescending) {
+            [self fireStopForSchedule:s];
+            if (s.repeatsDaily) {
+                NSDate *nextStart = [self nextDailyOccurrenceForDate:s.startDate afterDate:now];
+                NSDate *nextEnd = s.endDate ? [self nextDailyOccurrenceForDate:s.endDate afterDate:nextStart] : nil;
+                next[(NSUInteger)i] = [self copySchedule:s start:nextStart end:nextEnd started:NO];
+            } else {
+                [next removeObjectAtIndex:(NSUInteger)i];
+            }
+            changed = YES;
         }
-        return;
     }
-    if (s.endDate && [s.endDate compare:now] != NSOrderedDescending) {
-        [self fireStop];
-        if (s.repeatsDaily) {
-            NSDate *nextStart = [self nextDailyOccurrenceForDate:s.startDate afterDate:now];
-            NSDate *nextEnd = [self nextDailyOccurrenceForDate:s.endDate afterDate:nextStart];
-            self.schedule = [[LSSchedule alloc] initWithKind:s.kind name:s.name coordinate:s.coordinate
-                                                routeArchive:s.routeArchive start:nextStart end:nextEnd
-                                                repeatsDaily:YES started:NO];
-            [self persist];
-        } else {
-            [self cancel];
-        }
+    if (changed) {
+        self.schedules = [self sortedSchedules:next];
+        [self persist];
     }
 }
 

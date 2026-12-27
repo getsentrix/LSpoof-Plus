@@ -5,6 +5,7 @@
 #import "LSPlusUI.h"
 #import "LSPlusMotion.h"
 #import "LSPlusUnits.h"
+#import "LSScheduleCenter.h"
 #import "LSMapLinks.h"
 #import "LSTrackIO.h"
 #import "PersistenceManager.h"
@@ -12,7 +13,6 @@
 #import "LSScheduler.h"
 #import "LSBackup.h"
 #import "LSPlusRoadLookup.h"
-#import "LSPlusRoadSnap.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <math.h>
 
@@ -141,10 +141,10 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
     if ([LSRouteSimulator shared].isSimulating) [rows addObject:@"controls"];
     [rows addObject:@"save"];
     [rows addObject:@"schedule"];
-    [rows addObject:@"import"];
-    [rows addObject:@"export"];
     [rows addObject:@"record"];
     [rows addObject:@"draw"];
+    [rows addObject:@"import"];
+    [rows addObject:@"export"];
     [rows addObject:@"background"];
     [rows addObject:@"roads"];
     if (self.routePlan.roadData) {
@@ -198,9 +198,12 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
         symbol = @"bookmark.fill";
         tint = UIColor.systemYellowColor;
     } else if ([identifier isEqualToString:@"schedule"]) {
-        LSSchedule *schedule = [LSScheduler shared].schedule;
-        title = schedule ? @"Change Route Schedule" : @"Schedule Route";
-        subtitle = schedule ? schedule.summary : @"Start later, stop at a time, or repeat daily";
+        NSArray<LSSchedule *> *schedules = [[LSScheduler shared] upcomingSchedules];
+        title = schedules.count > 0
+            ? [NSString stringWithFormat:@"Schedules (%lu)", (unsigned long)schedules.count]
+            : @"Schedule Route";
+        subtitle = schedules.count > 0 ? schedules.firstObject.summary
+                                       : @"Start later, stop at a time, or repeat daily";
         symbol = @"clock.fill";
         tint = UIColor.systemBlueColor;
     } else if ([identifier isEqualToString:@"import"]) {
@@ -225,9 +228,9 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
     } else if ([identifier isEqualToString:@"draw"]) {
         title = self.isDrawingDirectPath ? @"Finish Drawing" : @"Draw Direct Path";
         subtitle = self.isDrawingDirectPath
-            ? [NSString stringWithFormat:@"%lu points · tap map, Undo or Done",
+            ? [NSString stringWithFormat:@"%lu points · tap map to add, Undo or Done",
                (unsigned long)self.drawnPathPoints.count]
-            : @"Sketch a custom leg on the map (Direct)";
+            : @"Tap points on the map to shape a direct leg";
         symbol = @"scribble.variable";
         tint = UIColor.systemTealColor;
     } else if ([identifier isEqualToString:@"roads"]) {
@@ -412,55 +415,81 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
     self.drawnLegIndex = leg;
     plan.stops[leg + 1].pathType = LSRoutePathTypeDirect;
     self.isDrawingDirectPath = YES;
-    self.drawnPathPoints = [NSMutableArray array];
+    self.drawnPathPoints = @[];
     self.drawRawPoints = [NSMutableArray array];
-    self.snappedRoadCoords = @[];
-    self.isSnappedToRoad = NO;
-    self.snapRevision += 1;
-    self.lastSnapRequestCount = 0;
+    for (MKPolyline *line in self.drawnPathOverlays) [self.mapView removeOverlay:line];
+    [self.drawnPathOverlays removeAllObjects];
     if (self.drawnPathOverlay) {
         [self.mapView removeOverlay:self.drawnPathOverlay];
         self.drawnPathOverlay = nil;
     }
-    self.mapHintLabel.text = @"  Tap the map to draw · Done when finished  ";
     self.mapHintLabel.hidden = NO;
     [self ls_updateDrawToolbar];
+    [self ls_announceDrawMessage:@"Drawing a direct path. Tap the map along the path, in order, then Done."];
     [LSPlusHaptics impactMedium];
     [self.tableView reloadData];
 }
 
+- (void)ls_addDrawPointAtCoordinate:(CLLocationCoordinate2D)coordinate {
+    if (!self.isDrawingDirectPath || !CLLocationCoordinate2DIsValid(coordinate)) return;
+    static const NSUInteger kLSMaxDrawnPoints = 500;
+    if (self.drawRawPoints.count >= kLSMaxDrawnPoints) {
+        [self ls_announceDrawMessage:@"That is the most points a drawn path can have"];
+        [LSPlusHaptics impactLight];
+        return;
+    }
+    if (!self.drawRawPoints) self.drawRawPoints = [NSMutableArray array];
+    CLLocation *point = [[CLLocation alloc] initWithLatitude:coordinate.latitude longitude:coordinate.longitude];
+    [self.drawRawPoints addObject:point];
+    self.drawnPathPoints = [self.drawRawPoints copy];
+    [self ls_updateDrawOverlay];
+    [self ls_announceDrawMessage:[NSString stringWithFormat:@"Point %lu added", (unsigned long)self.drawRawPoints.count]];
+    [LSPlusHaptics impactLight];
+    [self.tableView reloadData];
+}
+
+- (void)ls_announceDrawMessage:(NSString *)message {
+    if (message.length == 0) return;
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
+}
+
 - (void)ls_updateDrawOverlay {
+    for (MKPolyline *old in self.drawnPathOverlays) [self.mapView removeOverlay:old];
+    self.drawnPathOverlays = [NSMutableArray array];
     if (self.drawnPathOverlay) {
         [self.mapView removeOverlay:self.drawnPathOverlay];
         self.drawnPathOverlay = nil;
     }
-    if (self.drawnPathPoints.count < 2) return;
-    NSUInteger count = self.drawnPathPoints.count;
+    NSArray *points = self.drawnPathPoints;
+    if (points.count < 2) return;
+
+    NSMutableArray<CLLocation *> *segment = [NSMutableArray array];
+    for (id obj in points) {
+        if ([obj isKindOfClass:[CLLocation class]]) [segment addObject:obj];
+    }
+    NSUInteger count = segment.count;
+    if (count < 2) return;
     CLLocationCoordinate2D *coords = malloc(sizeof(CLLocationCoordinate2D) * count);
     if (!coords) return;
-    for (NSUInteger i = 0; i < count; i++) coords[i] = self.drawnPathPoints[i].coordinate;
-    self.drawnPathOverlay = [MKPolyline polylineWithCoordinates:coords count:count];
+    for (NSUInteger i = 0; i < count; i++) coords[i] = segment[i].coordinate;
+    MKPolyline *line = [MKPolyline polylineWithCoordinates:coords count:count];
     free(coords);
-    if (self.drawnPathOverlay) [self.mapView addOverlay:self.drawnPathOverlay];
-}
-
-- (void)ls_handleDrawMapTap:(CLLocationCoordinate2D)coordinate {
-    if (!self.isDrawingDirectPath || !CLLocationCoordinate2DIsValid(coordinate)) return;
-    if (!self.drawRawPoints) self.drawRawPoints = [NSMutableArray array];
-    [self.drawRawPoints addObject:[[CLLocation alloc] initWithLatitude:coordinate.latitude longitude:coordinate.longitude]];
-    [self ls_applyRoadSnapToStroke];
-    [self ls_updateDrawOverlay];
-    [self ls_requestRoadSnapForStroke];
-    [LSPlusHaptics selection];
-    [self.tableView reloadData];
+    if (line) {
+        [self.mapView addOverlay:line level:MKOverlayLevelAboveRoads];
+        self.drawnPathOverlays = [NSMutableArray arrayWithObject:line];
+    }
 }
 
 - (void)ls_finishDrawingDirectPath:(BOOL)save {
-    if (save && self.drawnPathPoints.count >= 2 && self.routePlan &&
+    NSMutableArray<CLLocation *> *flatPoints = [NSMutableArray array];
+    for (id obj in self.drawnPathPoints) {
+        if ([obj isKindOfClass:[CLLocation class]]) [flatPoints addObject:obj];
+    }
+    if (save && flatPoints.count >= 2 && self.routePlan &&
         self.drawnLegIndex < self.routePlan.legCoordinates.count + 1) {
         NSMutableArray *legs = [self.routePlan.legCoordinates mutableCopy] ?: [NSMutableArray array];
         while (legs.count <= self.drawnLegIndex) [legs addObject:@[]];
-        legs[self.drawnLegIndex] = [self.drawnPathPoints copy];
+        legs[self.drawnLegIndex] = [flatPoints copy];
         self.routePlan.legCoordinates = [legs copy];
         self.fetchedRoute = nil;
         if (self.routePolyline) {
@@ -470,12 +499,11 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
         [LSPlusHaptics success];
     }
     self.isDrawingDirectPath = NO;
-    self.snapRevision += 1;
-    [LSPlusRoadSnap.shared cancel];
-    self.snappedRoadCoords = @[];
-    self.isSnappedToRoad = NO;
-    [self.drawnPathPoints removeAllObjects];
-    [self.drawRawPoints removeAllObjects];
+    // Never mutate drawnPathPoints: it holds an immutable snapshot ([... copy]).
+    self.drawnPathPoints = @[];
+    self.drawRawPoints = [NSMutableArray array];
+    for (MKPolyline *line in self.drawnPathOverlays) [self.mapView removeOverlay:line];
+    [self.drawnPathOverlays removeAllObjects];
     if (self.drawnPathOverlay) {
         [self.mapView removeOverlay:self.drawnPathOverlay];
         self.drawnPathOverlay = nil;
@@ -489,18 +517,31 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
     BOOL show = self.isDrawingDirectPath;
     self.drawUndoButton.hidden = !show;
     self.drawDoneButton.hidden = !show;
+    self.drawCancelButton.hidden = !show;
+    // mapTapGesture requires mapLongPressGesture to fail (0.5s), which made
+    // every draw tap lag and swallowed rapid taps. Disable long-press while
+    // drawing so each tap adds its point immediately.
+    self.mapLongPressGesture.enabled = !show;
+    if (show) self.mapHintLabel.text = @"  Tap the map along the path, in order · Undo or Done  ";
 }
 
 - (void)handleDrawUndoTapped {
-    if (!self.isDrawingDirectPath || self.drawnPathPoints.count == 0) return;
-    [self.drawnPathPoints removeLastObject];
+    if (!self.isDrawingDirectPath || self.drawRawPoints.count == 0) return;
+    [self.drawRawPoints removeLastObject];
+    self.drawnPathPoints = [self.drawRawPoints copy];
     [self ls_updateDrawOverlay];
+    [self ls_announceDrawMessage:[NSString stringWithFormat:@"Point %lu removed", (unsigned long)self.drawRawPoints.count]];
     [LSPlusHaptics impactLight];
     [self.tableView reloadData];
 }
 
 - (void)handleDrawDoneTapped {
     [self ls_finishDrawingDirectPath:YES];
+}
+
+- (void)handleDrawCancelTapped {
+    [self ls_finishDrawingDirectPath:NO];
+    [self ls_announceDrawMessage:@"Drawing canceled. The path is as it was."];
 }
 
 - (void)ls_clearRouteToFresh {
@@ -923,41 +964,28 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
 
 - (void)ls_presentScheduleRouteAlert {
     LSRoutePlan *plan = [self ls_currentRoutePlan];
-    LSScheduler *scheduler = [LSScheduler shared];
-    if (scheduler.schedule) {
-        [LSPlusUI presentActionMenuFrom:self title:@"Scheduled" message:scheduler.schedule.summary
-                                options:@[@"Change schedule", @"Cancel schedule"]
-                             completion:^(NSInteger index) {
-            if (index == 1) { [scheduler cancel]; [self.tableView reloadData]; }
-            else [self ls_presentScheduleRouteAlert];
-        }];
-        return;
+    NSString *planName = plan.name.length > 0 ? plan.name : @"Route";
+    NSString *planSummary = [NSString stringWithFormat:@"%@ · %lu stops", planName,
+                             (unsigned long)plan.stops.count];
+    LSScheduleCenterViewController *center = [[LSScheduleCenterViewController alloc]
+        initWithDefaultKind:LSScheduleKindRoute
+                       name:planName
+                 coordinate:kCLLocationCoordinate2DInvalid
+               routeArchive:[plan archiveRepresentation]
+             targetSummary:planSummary];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:center];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent,
+                                                    UISheetPresentationControllerDetent.mediumDetent];
+        nav.sheetPresentationController.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+        nav.sheetPresentationController.prefersGrabberVisible = YES;
+        nav.sheetPresentationController.preferredCornerRadius = 20.0;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Schedule Route"
-                                                                   message:@"Start in minutes, optional stop in minutes."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.keyboardType = UIKeyboardTypeNumberPad;
-        field.text = @"15";
-    }];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.keyboardType = UIKeyboardTypeNumberPad;
-        field.placeholder = @"Stop in (optional)";
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Schedule" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        (void)action;
-        double startMinutes = [alert.textFields[0].text doubleValue];
-        double endMinutes = [alert.textFields[1].text doubleValue];
-        if (startMinutes <= 0.0) return;
-        NSDate *start = [NSDate dateWithTimeIntervalSinceNow:startMinutes * 60.0];
-        NSDate *end = endMinutes > startMinutes ? [NSDate dateWithTimeIntervalSinceNow:endMinutes * 60.0] : nil;
-        [scheduler scheduleRouteWithName:plan.name.length > 0 ? plan.name : @"Route"
-                                  archive:[plan archiveRepresentation]
-                                    start:start end:end repeatsDaily:NO];
-        [self.tableView reloadData];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    // Presented sheets do not inherit the picker's overrideUserInterfaceStyle,
+    // so pass the dylib's resolved Light/Dark appearance explicitly.
+    nav.overrideUserInterfaceStyle = [self ls_effectiveTraitCollection].userInterfaceStyle;
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 @end
