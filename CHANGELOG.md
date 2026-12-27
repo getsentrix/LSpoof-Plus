@@ -3,7 +3,7 @@
 This is the full list of new features and core changes from the last public version, **v1.2.10**, to this release. The public version number is **v2.0.0**. It contains the finished v2 line (tested through the v2.5.x betas).
 
 - Built on macOS with Xcode's iphoneos SDK, arm64, iOS 14.0+, 16 KB segment alignment, ad-hoc signed.
-- SHA256: `PENDING_CI_BUILD`
+- SHA256: `d506ee12b19a14c66b76b00b7eefe195dbdd355c464be4ac429622ae283dc61b`
 - VirusTotal: add link after scanning `LocationSpoofer.dylib` v2.0.0.
 
 ---
