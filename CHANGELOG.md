@@ -6,3 +6,4 @@
 - Route mini-player with play/pause, Slower, Faster, Stop, progress, speed display, and swipe up/down speed control.
 - Faster draw taps with the 0.5s long-press wait removed; fixed a crash when canceling or finishing a drawn path.
 - Build lists updated to include the schedule and mini-player sources.
+- Overall enhancements and many bug fixes.
