@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
-const CARD_W = 220
-const CARD_H = 440
-const SHOW_DELAY = 70
+const LENS_W = 260
+const LENS_H = 370
+const ZOOM = 2.4
+const NAT_W = 1170
+const NAT_H = 2532
+const SHOW_DELAY = 60
 
 type HoverZoomProps = {
   src: string
@@ -12,33 +15,57 @@ type HoverZoomProps = {
 }
 
 /**
- * Amazon-style hover preview: an enlarged, uncropped photo in a frame that
- * follows the cursor. Position is written straight to the DOM inside rAF so
- * moving the pointer never triggers a React render (no lag or stretching).
+ * Amazon-style magnifier: enlarges the exact area under the cursor.
+ * Position and zoomed-image offset are written straight to the DOM in rAF,
+ * so there is no React render per mouse move and the aspect ratio never stretches.
  */
 export function HoverZoom({ src, alt = '', children, className = '' }: HoverZoomProps) {
   const [visible, setVisible] = useState(false)
-  const cardRef = useRef<HTMLDivElement>(null)
+  const lensRef = useRef<HTMLDivElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const raf = useRef<number | null>(null)
-  const lastEvent = useRef<{ x: number; y: number } | null>(null)
+  const pointer = useRef<{ x: number; y: number; rect: DOMRect } | null>(null)
   const suppressedUntil = useRef(0)
 
-  const place = () => {
+  const render = () => {
     raf.current = null
-    const card = cardRef.current
-    const pos = lastEvent.current
-    if (!card || !pos) return
+    const lens = lensRef.current
+    const img = imgRef.current
+    const p = pointer.current
+    if (!lens || !img || !p) return
 
-    // Above the cursor; beside it if there is no room above. Never below over card text.
-    let x = pos.x - CARD_W / 2
-    let y = pos.y - CARD_H - 18
-    if (y < 12) {
-      y = Math.min(Math.max(12, pos.y - CARD_H / 2), Math.max(12, window.innerHeight - CARD_H - 12))
-      x = pos.x + 22 + CARD_W < window.innerWidth ? pos.x + 22 : pos.x - 22 - CARD_W
+    const { x, y, rect } = p
+    // Same cover math the thumbnail uses, so the magnified slice matches what's under the cursor.
+    const coverScale = Math.max(rect.width / NAT_W, rect.height / NAT_H)
+    const renderedW = NAT_W * coverScale
+    const renderedH = NAT_H * coverScale
+    const offsetX = (rect.width - renderedW) / 2
+    const offsetY = (rect.height - renderedH) / 2
+
+    const imgX = x - rect.left - offsetX
+    const imgY = y - rect.top - offsetY
+    const zoomW = renderedW * ZOOM
+    const zoomH = renderedH * ZOOM
+
+    let tx = LENS_W / 2 - imgX * ZOOM
+    let ty = LENS_H / 2 - imgY * ZOOM
+    tx = Math.min(0, Math.max(LENS_W - zoomW, tx))
+    ty = Math.min(0, Math.max(LENS_H - zoomH, ty))
+
+    img.style.width = `${zoomW}px`
+    img.style.height = `${zoomH}px`
+    img.style.transform = `translate3d(${tx}px, ${ty}px, 0)`
+
+    // Place the lens above the cursor, or beside it if there is no room above.
+    let lensX = x - LENS_W / 2
+    let lensY = y - LENS_H - 18
+    if (lensY < 12) {
+      lensY = Math.min(Math.max(12, y - LENS_H / 2), Math.max(12, window.innerHeight - LENS_H - 12))
+      lensX = x + 22 + LENS_W < window.innerWidth ? x + 22 : x - 22 - LENS_W
     }
-    x = Math.min(Math.max(12, x), Math.max(12, window.innerWidth - CARD_W - 12))
-    card.style.transform = `translate3d(${x}px, ${y}px, 0)`
+    lensX = Math.min(Math.max(12, lensX), Math.max(12, window.innerWidth - LENS_W - 12))
+    lens.style.transform = `translate3d(${lensX}px, ${lensY}px, 0)`
   }
 
   useEffect(() => {
@@ -59,14 +86,14 @@ export function HoverZoom({ src, alt = '', children, className = '' }: HoverZoom
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || performance.now() < suppressedUntil.current) return
-    lastEvent.current = { x: e.clientX, y: e.clientY }
-    if (raf.current === null) raf.current = requestAnimationFrame(place)
+    pointer.current = { x: e.clientX, y: e.clientY, rect: e.currentTarget.getBoundingClientRect() }
+    if (raf.current === null) raf.current = requestAnimationFrame(render)
     if (!visible && !timer.current) {
       timer.current = setTimeout(() => {
         timer.current = null
         if (performance.now() >= suppressedUntil.current) {
           setVisible(true)
-          raf.current = requestAnimationFrame(place)
+          raf.current = requestAnimationFrame(render)
         }
       }, SHOW_DELAY)
     }
@@ -83,12 +110,18 @@ export function HoverZoom({ src, alt = '', children, className = '' }: HoverZoom
       {children}
       {visible && (
         <div
-          ref={cardRef}
+          ref={lensRef}
           aria-hidden="true"
-          className="pointer-events-none fixed left-0 top-0 z-[70] overflow-hidden rounded-[16px] border border-white/85 bg-[#f3f5fa] shadow-[0_20px_55px_-12px_rgba(20,40,90,0.45),0_2px_10px_rgba(20,40,90,0.15)] will-change-transform"
-          style={{ width: CARD_W, height: CARD_H }}
+          className="pointer-events-none fixed left-0 top-0 z-[70] overflow-hidden rounded-[16px] border border-white/85 bg-[#0b0b0e] shadow-[0_20px_55px_-12px_rgba(20,40,90,0.5),0_2px_10px_rgba(20,40,90,0.2)] will-change-transform"
+          style={{ width: LENS_W, height: LENS_H }}
         >
-          <img src={src} alt={alt} className="h-full w-full object-contain" draggable={false} />
+          <img
+            ref={imgRef}
+            src={src}
+            alt={alt}
+            draggable={false}
+            className="block max-w-none origin-top-left will-change-transform"
+          />
         </div>
       )}
     </div>
