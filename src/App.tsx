@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   GlassBadge,
   GlassButton,
@@ -13,43 +13,97 @@ import {
   GlassAccordionList,
   GlassAccordionTrigger,
 } from '@/components/liquid-glass/glass-accordion'
-import { SiteToast } from '@/components/SiteToast'
-import { PhoneMockup, type PhoneMockupHandle } from '@/components/PhoneMockup'
+import { SiteToast, showToast } from '@/components/SiteToast'
+
+import DotGrid from '@/components/DotGrid'
+import MagicBento, { type MagicBentoItem } from '@/components/MagicBento'
+import GlareHover from '@/components/GlareHover'
+import FadeContent from '@/components/FadeContent'
+import Carousel, { type CarouselEntry } from '@/components/Carousel'
+import { TextEffect } from '@/components/motion-primitives/text-effect'
+import {
+  ImageComparison,
+  ImageComparisonImage,
+  ImageComparisonSlider,
+} from '@/components/motion-primitives/image-comparison'
+import { TransitionPanel } from '@/components/motion-primitives/transition-panel'
+import { Marquee } from '@/components/ui/marquee'
+import { SparklesCore } from '@/components/ui/sparkles'
+import { IPhone17ProMax } from '@/components/ui/apple-iphone-17-pro'
 
 const RELEASE_URL = 'https://github.com/getsentrix/LSpoof-Plus/releases/latest'
 const REPO_URL = 'https://github.com/getsentrix/LSpoof-Plus'
 const VIRUSTOTAL_URL = 'https://www.virustotal.com/gui/file-analysis/Y2VkOWZkZWI5NTgzNWRhMTBlOWQ3MTM3YjEyOGY3NWM6MTc5ODMzMTY5Mg=='
 const SHA256 = 'd506ee12b19a14c66b76b00b7eefe195dbdd355c464be4ac429622ae283dc61b'
 
-type InstallMethod = 'live' | 'sideloadly' | 'troll'
-
-type Feature = {
-  title: string
-  body: string
+const SHOTS = {
+  drift: './shots/01-location-light-drift.png',
+  simulating: './shots/02-route-simulating.png',
+  routeIdle: './shots/03-route-idle.png',
+  routeStart: './shots/04-route-start.png',
+  playback: './shots/05-route-playback.png',
+  draw: './shots/06-draw-path.png',
+  savedTop: './shots/07-saved-top.png',
+  savedBackup: './shots/08-saved-backup.png',
+  joystick: './shots/09-joystick.png',
+  dark: './shots/10-location-dark.png',
 }
 
-const FEATURES: Feature[] = [
-  {
-    title: '1. One switch controls everything',
-    body: 'Turn Spoofing on in the Location tab to change your GPS, or turn it off to go right back to your real GPS without restarting the app. Routes, joystick, and schedules all follow this switch.',
-  },
-  {
-    title: '2. Tap or drag anywhere on the map',
-    body: 'Drop a pin anywhere in the world, drag it directly on the map, paste a map link or coordinates, or search for a place.',
-  },
-  {
-    title: '3. Realistic GPS drift',
-    body: 'Pick a radius from 5m to 150m and a pattern: still, natural drift, orbit, or patrol. Your location does not look frozen in one exact spot.',
-  },
-  {
-    title: '4. Multi-stop routes, drawing, and real roads',
-    body: 'Add up to 10 stops with waits and place types, follow Apple Maps directions, look up real speed limits and traffic lights, or paint your own path with road snapping.',
-  },
-  {
-    title: '5. Save places, routes, and backups',
-    body: 'Bookmark places with their own drift radius, reopen saved routes, import or export GPX / TCX / FIT, and back everything up to a file or clipboard.',
-  },
+const CAPABILITIES = [
+  'Drop a pin anywhere',
+  'Natural GPS drift',
+  'Up to 10 route stops',
+  'Draw your own path',
+  'Real roads and limits',
+  'Move by hand joystick',
+  'Safe zone auto-return',
+  'Backup and restore',
 ]
+
+function bentoCard(label: string, title: string, description: string, shot: string) {
+  return {
+    label,
+    title,
+    description,
+    colSpan: 1,
+    content: (
+      <div className="flex h-full flex-col p-3">
+        <div className="relative min-h-0 flex-1 overflow-hidden rounded-[14px] border border-black/5 bg-[#f2f2f7]">
+          <img src={shot} alt={title} className="h-full w-full object-cover object-top" draggable={false} />
+        </div>
+        <div className="px-1 pt-3">
+          <div className="font-mono text-[10px] uppercase tracking-wide text-[#0a84ff]">{label}</div>
+          <h3 className="text-sm font-semibold text-[#111827] mt-1">{title}</h3>
+          <p className="text-xs text-[#4b5563] mt-1 leading-relaxed">{description}</p>
+        </div>
+      </div>
+    ),
+  } satisfies MagicBentoItem
+}
+
+const BENTO_ITEMS: MagicBentoItem[] = [
+  bentoCard('MENU', 'Everything in three tabs', 'Location, Route, and Saved. No nested settings dumps, no extra tab.', SHOTS.savedTop),
+  bentoCard('ROUTES', 'Multi-stop routes', 'Add up to 10 stops, each with its own path, wait, and place type.', SHOTS.routeStart),
+  bentoCard('PLAYBACK', 'Live route controls', 'Pause, Slower, Faster, and Hold Here while the route is running.', SHOTS.playback),
+  bentoCard('DRAW', 'Paint your own path', 'Draw a direct leg with one finger, pan with two, then Undo or Done.', SHOTS.draw),
+  bentoCard('JOYSTICK', 'Move by hand', 'Walk, Jog, Run, Bike, or Drive presets with a live speed HUD.', SHOTS.joystick),
+  bentoCard('SAVED', 'Places and backups', 'Bookmarks, saved routes, recents, and JSON backup to file or clipboard.', SHOTS.savedBackup),
+]
+
+const GALLERY_ITEMS: CarouselEntry[] = [
+  { image: SHOTS.dark, title: 'Location · Dark', description: 'Spoofing active inside Life360' },
+  { image: SHOTS.drift, title: 'GPS Drift', description: 'Purple circle shows the drift radius' },
+  { image: SHOTS.simulating, title: 'Route Simulating', description: 'Live vehicle marker on the route' },
+  { image: SHOTS.playback, title: 'Playback Controls', description: 'Pause, Slower, Faster, Hold Here' },
+  { image: SHOTS.draw, title: 'Draw Direct Path', description: 'Freehand stroke with Undo / Done' },
+  { image: SHOTS.routeStart, title: 'Start Route', description: 'Per-leg directions before you start' },
+  { image: SHOTS.joystick, title: 'Joystick', description: 'Move by hand with speed presets' },
+  { image: SHOTS.savedTop, title: 'Saved Tab', description: 'Bookmarks with one-tap Select' },
+  { image: SHOTS.savedBackup, title: 'Backup', description: 'Export or restore from clipboard' },
+  { image: SHOTS.routeIdle, title: 'Route Waypoints', description: 'Start, stops, and destination' },
+]
+
+type InstallMethod = 'live' | 'sideloadly' | 'troll'
 
 const INSTALL_STEPS: Record<InstallMethod, { title: string; steps: ReactNode[] }> = {
   live: {
@@ -87,50 +141,33 @@ const DOWNLOAD_ACTION = () => {
   window.open(RELEASE_URL, '_blank', 'noopener,noreferrer')
 }
 
-function Highlights() {
-  const items = [
-    {
-      n: '01',
-      title: 'Works on newer iPhones',
-      body: 'Built with 16KB page alignment for iOS 14.0 and newer, inside LiveContainer, TrollStore, or Sideloadly.',
-    },
-    {
-      n: '02',
-      title: 'Only affects the app you pick',
-      body: 'Runs inside the sideloaded app itself. Apple Maps, Find My, and system GPS stay completely normal.',
-    },
-    {
-      n: '03',
-      title: 'Floating button you can hide',
-      body: 'Tap the status button to open the menu, drag or tuck it into an edge, or turn it off and hold three fingers for 0.8 seconds instead.',
-    },
-  ]
+function CopyChecksum() {
   return (
-    <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
-      {items.map((item) => (
-        <GlassCard key={item.n} surface="frosted" className="rounded-2xl p-5">
-          <div className="font-mono text-[11px] text-[#5b6478] mb-2">{item.n}</div>
-          <h3 className="text-sm font-semibold text-[#111827]">{item.title}</h3>
-          <p className="text-xs text-[#4b5563] leading-relaxed mt-1.5">{item.body}</p>
-        </GlassCard>
-      ))}
-    </section>
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(SHA256)
+          showToast('SHA256 copied.')
+        } catch {
+          showToast('SHA256: ' + SHA256.slice(0, 16) + '…')
+        }
+      }}
+      className="font-mono text-[11px] text-[#5b6478] hover:text-[#111827] underline underline-offset-4 cursor-pointer"
+      title="Copy full SHA256 checksum"
+    >
+      SHA256 {SHA256.slice(0, 12)}… ⧉
+    </button>
   )
 }
 
 export default function App() {
-  const phoneRef = useRef<PhoneMockupHandle>(null)
-  const [activeFeature, setActiveFeature] = useState(0)
   const [installMethod, setInstallMethod] = useState<InstallMethod>('live')
-
-  const selectFeature = (i: number) => {
-    setActiveFeature(i)
-    phoneRef.current?.triggerFeature(i)
-  }
+  const methodIndex: Record<InstallMethod, number> = { live: 0, sideloadly: 1, troll: 2 }
 
   return (
     <GlassSurfaceProvider surface="hybrid">
-      <div className="min-h-screen flex flex-col">
+      <div className="relative min-h-screen flex flex-col overflow-x-clip">
         <div className="liquid-backdrop" aria-hidden="true">
           <div className="liquid-blob a" />
           <div className="liquid-blob b" />
@@ -141,105 +178,225 @@ export default function App() {
         <SiteToast />
 
         {/* Navigation */}
-        <header className="sticky top-0 z-30 border-b border-white/50 bg-white/45 backdrop-blur-xl">
-          <div className="max-w-5xl mx-auto px-5 h-14 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 border-b border-white/50 bg-white/50 backdrop-blur-xl">
+          <div className="relative z-10 max-w-6xl mx-auto px-5 h-14 flex items-center justify-between gap-3">
             <a href="#top" className="flex items-center gap-2.5">
               <img src="./assets/icon.png" alt="LSpoof+" className="w-7 h-7 rounded-lg" />
               <span className="font-semibold text-sm tracking-tight text-[#111827]">LSpoof+</span>
               <GlassBadge>v2.0.0</GlassBadge>
             </a>
             <div className="flex items-center gap-2 sm:gap-3">
-              <a href="#demo" className="hidden sm:inline-flex text-xs font-medium text-[#4b5563] hover:text-[#111827] px-2 min-h-[36px] items-center">Demo</a>
+              <a href="#showcase" className="hidden sm:inline-flex text-xs font-medium text-[#4b5563] hover:text-[#111827] px-2 min-h-[36px] items-center">Showcase</a>
               <a href="#install" className="hidden sm:inline-flex text-xs font-medium text-[#4b5563] hover:text-[#111827] px-2 min-h-[36px] items-center">Install</a>
               <a href={REPO_URL} target="_blank" rel="noreferrer" className="hidden sm:inline-flex text-xs font-medium text-[#4b5563] hover:text-[#111827] px-2 min-h-[36px] items-center">Source</a>
-              <GlassButton size="sm" material="tinted" className="bg-[#0a84ff] text-white" onClick={DOWNLOAD_ACTION}>
+              <GlassButton size="sm" material="tinted" className="bg-[#0a84ff] !text-white" onClick={DOWNLOAD_ACTION}>
                 Download .dylib
               </GlassButton>
             </div>
           </div>
         </header>
 
-        <main id="top" className="flex-1 max-w-5xl w-full mx-auto px-5 space-y-20 py-14">
-          {/* Hero */}
-          <section className="space-y-6">
-            <div className="font-mono text-[11px] uppercase tracking-wider text-[#5b6478]">
-              iOS Tweak (.dylib) &bull; Free &amp; Open Source &bull; No Jailbreak
+        <main id="top" className="relative z-10 flex-1 w-full">
+          {/* Hero: real product, DotGrid map-grid behind the words */}
+          <section className="relative isolate overflow-hidden px-5 pt-14 pb-20 sm:pt-20 sm:pb-24">
+            <div className="hero-art" aria-hidden="true">
+              <DotGrid
+                dotSize={2}
+                gap={22}
+                baseColor="#8db0e6"
+                activeColor="#0a84ff"
+                proximity={150}
+                strength={0.7}
+                fade={0.55}
+                opacity={0.6}
+                intro={false}
+                clickShock={false}
+                mouseInteraction={true}
+              />
             </div>
-            <h1 className="text-4xl sm:text-6xl font-bold tracking-[-0.04em] text-[#111827] leading-[1.08] max-w-2xl">
-              Change your GPS location.<br />
-              <span className="text-[#6b7280]">Inside any sideloaded iPhone app.</span>
-            </h1>
-            <p className="text-sm sm:text-base text-[#4b5563] max-w-xl leading-relaxed">
-              Works with LiveContainer, TrollStore, and Sideloadly. Tap the floating button or hold three fingers on your screen to drop a pin, follow a multi-stop route, draw your own path, and add natural GPS movement—no computer needed.
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <GlassButton
-                size="xl"
-                material="tinted"
-                className="bg-[#0a84ff] text-white"
-                icon={<span aria-hidden="true">↓</span>}
-                iconPosition="end"
-                onClick={DOWNLOAD_ACTION}
-              >
-                Download LocationSpoofer.dylib
-              </GlassButton>
-              <GlassButton size="lg" className="!text-[#111827]" onClick={() => document.getElementById('install')?.scrollIntoView({ behavior: 'smooth' })}>
-                How to Install
-              </GlassButton>
-              <GlassButton size="lg" className="!text-[#111827]" onClick={() => window.open(REPO_URL, '_blank', 'noopener,noreferrer')}>
-                GitHub ↗
-              </GlassButton>
-            </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-[#5b6478]">
-              <span>MIT License</span><span>&bull;</span>
-              <a href={VIRUSTOTAL_URL} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-[#111827]">VirusTotal</a>
-              <span>&bull;</span><span>iOS 14+</span>
-              <span>&bull;</span><span>SHA256 {SHA256.slice(0, 12)}…</span>
-            </div>
-          </section>
+            <div className="hero-shade" aria-hidden="true" />
 
-          {/* Interactive Demo */}
-          <section id="demo" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            <div className="lg:col-span-5 lg:sticky lg:top-20">
-              <PhoneMockup ref={phoneRef} />
-            </div>
-            <div className="lg:col-span-7 space-y-4">
-              <div className="space-y-1.5">
-                <div className="font-mono text-[11px] uppercase tracking-wide text-[#5b6478]">Interactive Preview</div>
-                <h2 className="text-2xl font-bold tracking-tight text-[#111827]">Feels like a built-in iOS menu.</h2>
-                <p className="text-xs text-[#4b5563]">
-                  Click any item below—or tap and drag inside the phone screen—to try the controls.
+            <div className="relative z-10 max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+              <div className="lg:col-span-6 space-y-6">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-[#5b6478]">
+                  iOS Tweak (.dylib) &bull; Free &amp; Open Source &bull; No Jailbreak
+                </div>
+                <h1 className="text-4xl sm:text-6xl font-bold tracking-[-0.04em] text-[#111827] leading-[1.05] text-wrap-balance">
+                  <TextEffect per="word" preset="blur" speedReveal={1.1} speedSegment={0.7}>
+                    Change your GPS location.
+                  </TextEffect>
+                  <span className="block text-[#6b7280] mt-1">
+                    <TextEffect per="word" preset="blur" speedReveal={1.1} speedSegment={0.7} delay={0.18}>
+                      Inside any sideloaded iPhone app.
+                    </TextEffect>
+                  </span>
+                </h1>
+                <p className="text-sm sm:text-base text-[#4b5563] max-w-xl leading-relaxed">
+                  Works with LiveContainer, TrollStore, and Sideloadly. Tap the floating button or hold three fingers to drop a pin, follow a multi-stop route, draw your own path, and add natural GPS movement—no computer needed.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <GlassButton
+                    size="xl"
+                    material="tinted"
+                    className="bg-[#0a84ff] !text-white"
+                    icon={<span aria-hidden="true">↓</span>}
+                    iconPosition="end"
+                    onClick={DOWNLOAD_ACTION}
+                  >
+                    Download LocationSpoofer.dylib
+                  </GlassButton>
+                  <a
+                    href="#install"
+                    className="text-sm font-medium text-[#374151] hover:text-[#111827] px-3 min-h-[44px] inline-flex items-center"
+                  >
+                    How to Install →
+                  </a>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-[#5b6478]">
+                  <span>MIT License</span><span>&bull;</span>
+                  <a href={VIRUSTOTAL_URL} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-[#111827]">VirusTotal</a>
+                  <span>&bull;</span><span>iOS 14+</span>
+                  <span>&bull;</span><CopyChecksum />
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 flex flex-col items-center">
+                <GlareHover
+                  width="100%"
+                  height="100%"
+                  borderRadius="36px"
+                  glareColor="#ffffff"
+                  glareOpacity={0.28}
+                  className="inline-flex justify-center"
+                >
+                  <IPhone17ProMax
+                    frameColor="graphite"
+                    showStatusBar={false}
+                    showHomeIndicator={false}
+                    className="!p-0"
+                  >
+                    <div className="-mt-14 h-[calc(100%+3.5rem)] w-full">
+                      <img
+                        src={SHOTS.dark}
+                        alt="LSpoof+ Location tab in dark mode inside Life360"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  </IPhone17ProMax>
+                </GlareHover>
+                <p className="mt-3 text-[11px] font-mono text-[#5b6478] text-center">
+                  Real screenshot · LSpoof+ v2.0.0 inside Life360
                 </p>
               </div>
-              <div className="space-y-2">
-                {FEATURES.map((f, i) => (
-                  <GlassCard
-                    key={f.title}
-                    material="clear"
-                    surface={activeFeature === i ? 'liquid' : 'frosted'}
-                    className={`rounded-xl transition-transform duration-200 ${activeFeature === i ? 'ring-1 ring-[#0a84ff]/40' : ''}`}
-                  >
-                    <button type="button" onClick={() => selectFeature(i)} className="w-full text-left p-4">
-                      <div className="flex items-center justify-between gap-3 mb-1">
-                        <h3 className="text-sm font-semibold text-[#111827]">{f.title}</h3>
-                        <span className={`font-mono text-[10px] ${activeFeature === i ? 'text-[#0a84ff]' : 'text-[#8a93a5]'}`}>TRY IT</span>
-                      </div>
-                      <p className="text-xs text-[#4b5563] leading-relaxed">{f.body}</p>
-                    </button>
-                  </GlassCard>
-                ))}
-              </div>
             </div>
           </section>
 
-          <Highlights />
+          {/* Factual capability strip */}
+          <div className="border-y border-white/60 bg-white/35 backdrop-blur-sm py-4">
+            <Marquee pauseOnHover className="[--duration:34s]">
+              {CAPABILITIES.map((c) => (
+                <span key={c} className="px-6 text-xs sm:text-sm font-medium text-[#374151] whitespace-nowrap">
+                  {c} <span className="text-[#0a84ff] ml-6">•</span>
+                </span>
+              ))}
+            </Marquee>
+          </div>
+
+          {/* Appearance comparison */}
+          <section id="showcase" className="max-w-6xl mx-auto px-5 py-20">
+            <FadeContent blur duration={650}>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+                <div className="lg:col-span-6 flex flex-col items-center">
+                  <ImageComparison enableHover className="relative aspect-[1170/2532] w-full max-w-[290px] rounded-[34px] overflow-hidden border-[6px] border-[#1a1a1e] shadow-[0_24px_60px_-20px_rgba(20,40,90,0.4)]">
+                    <ImageComparisonImage
+                      src={SHOTS.dark}
+                      alt="LSpoof+ dark appearance"
+                      position="left"
+                    />
+                    <ImageComparisonImage
+                      src={SHOTS.drift}
+                      alt="LSpoof+ light appearance"
+                      position="right"
+                    />
+                    <ImageComparisonSlider className="compare-handle">
+                      <span className="compare-knob" aria-hidden="true">↔</span>
+                    </ImageComparisonSlider>
+                  </ImageComparison>
+                  <p className="mt-3 text-[11px] font-mono text-[#5b6478]">Drag to compare Light &amp; Dark appearance</p>
+                </div>
+                <div className="lg:col-span-6 space-y-5">
+                  <div className="font-mono text-[11px] uppercase tracking-wide text-[#5b6478]">Designed to belong</div>
+                  <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.035em] text-[#111827] leading-[1.1] text-wrap-balance">
+                    Feels like a built-in iOS menu.
+                  </h2>
+                  <ul className="space-y-3 text-sm text-[#4b5563]">
+                    <li><strong className="text-[#111827]">Native grouped rows</strong> with iOS system colors, 44pt targets, and 16pt leading padding.</li>
+                    <li><strong className="text-[#111827]">Light and Dark</strong> that follow your choice without stale cells or shadow artifacts.</li>
+                    <li><strong className="text-[#111827]">Accessibility</strong>: Dynamic Type, Bold Text, Increase Contrast, VoiceOver labels, and Reduce Motion.</li>
+                    <li><strong className="text-[#111827]">One motion language</strong>: consistent spring timing and prepared haptics across every tap.</li>
+                  </ul>
+                </div>
+              </div>
+            </FadeContent>
+          </section>
+
+          {/* Feature bento with real screenshots */}
+          <section className="max-w-6xl mx-auto px-5 pb-20">
+            <FadeContent blur duration={650}>
+              <div className="space-y-2 mb-8">
+                <div className="font-mono text-[11px] uppercase tracking-wide text-[#5b6478]">What you can do</div>
+                <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.035em] text-[#111827]">
+                  The whole v2 toolkit.
+                </h2>
+              </div>
+              <MagicBento
+                items={BENTO_ITEMS}
+                theme="light"
+                glowColor="#0a84ff"
+                columns={3}
+                rowHeight={380}
+                gap={16}
+                radius={20}
+                enableSpotlight={true}
+                enableBorderGlow={true}
+                clickEffect={true}
+              />
+            </FadeContent>
+          </section>
+
+          {/* Screenshot gallery */}
+          <section className="max-w-6xl mx-auto px-5 pb-20">
+            <FadeContent blur duration={650}>
+              <div className="space-y-2 mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                  <div className="font-mono text-[11px] uppercase tracking-wide text-[#5b6478]">Gallery</div>
+                  <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.035em] text-[#111827]">
+                    Every screen, up close.
+                  </h2>
+                </div>
+                <p className="text-xs text-[#5b6478]">Drag or use the arrow keys to step through.</p>
+              </div>
+              <Carousel
+                items={GALLERY_ITEMS}
+                theme="light"
+                baseWidth={235}
+                aspectRatio={0.462}
+                effect="slide"
+                indicator="counter"
+                arrows={true}
+                draggable={true}
+                radius={22}
+                gap={18}
+              />
+            </FadeContent>
+          </section>
 
           {/* Install */}
-          <section id="install" className="space-y-5">
+          <section id="install" className="max-w-4xl mx-auto px-5 pb-20 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-1">
                 <div className="font-mono text-[11px] uppercase tracking-wide text-[#5b6478]">Setup</div>
-                <h2 className="text-xl font-semibold tracking-tight text-[#111827]">How to install</h2>
+                <h2 className="text-2xl font-semibold tracking-tight text-[#111827]">How to install</h2>
               </div>
               <GlassTabs<InstallMethod>
                 aria-label="Install method"
@@ -255,15 +412,24 @@ export default function App() {
             </div>
 
             <GlassCard surface="frosted" className="rounded-2xl p-6">
-              <h3 className="text-sm font-semibold text-[#111827] mb-3">{INSTALL_STEPS[installMethod].title}</h3>
-              <ol className="space-y-2.5">
-                {INSTALL_STEPS[installMethod].steps.map((step, i) => (
-                  <li key={i} className="flex gap-3 text-xs text-[#374151] leading-relaxed">
-                    <span className="font-mono text-[11px] text-[#6b7280] pt-0.5">{String(i + 1).padStart(2, '0')}</span>
-                    <span>{step}</span>
-                  </li>
+              <TransitionPanel
+                activeIndex={methodIndex[installMethod]}
+                className="min-h-[210px]"
+              >
+                {(Object.keys(INSTALL_STEPS) as InstallMethod[]).map((key) => (
+                  <div key={key}>
+                    <h3 className="text-sm font-semibold text-[#111827] mb-3">{INSTALL_STEPS[key].title}</h3>
+                    <ol className="space-y-2.5">
+                      {INSTALL_STEPS[key].steps.map((step, i) => (
+                        <li key={i} className="flex gap-3 text-xs text-[#374151] leading-relaxed">
+                          <span className="font-mono text-[11px] text-[#6b7280] pt-0.5">{String(i + 1).padStart(2, '0')}</span>
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
                 ))}
-              </ol>
+              </TransitionPanel>
             </GlassCard>
 
             <GlassAccordion tempo="quick" className="max-w-2xl">
@@ -285,9 +451,9 @@ export default function App() {
           </section>
 
           {/* FAQ */}
-          <section className="space-y-4">
-            <h2 className="text-xl font-semibold tracking-tight text-[#111827]">Questions</h2>
-            <GlassAccordion tempo="quick" className="max-w-3xl">
+          <section className="max-w-4xl mx-auto px-5 pb-20 space-y-4">
+            <h2 className="text-2xl font-semibold tracking-tight text-[#111827]">Questions</h2>
+            <GlassAccordion tempo="quick">
               <GlassAccordionList>
                 <GlassAccordionItem value="jb">
                   <GlassAccordionTrigger>Do I need a jailbreak or a computer plugged in?</GlassAccordionTrigger>
@@ -316,11 +482,47 @@ export default function App() {
               </GlassAccordionList>
             </GlassAccordion>
           </section>
+
+          {/* Final CTA */}
+          <section className="relative isolate overflow-hidden border-t border-white/60 bg-white/35 py-16">
+            <div className="absolute inset-0 z-0 pointer-events-none" aria-hidden="true">
+              <SparklesCore
+                id="lspoof-cta-sparkles"
+                background="transparent"
+                minSize={0.4}
+                maxSize={1.2}
+                particleDensity={45}
+                particleColor="#0a84ff"
+                speed={0.5}
+                className="h-full w-full"
+              />
+            </div>
+            <div className="relative z-10 max-w-3xl mx-auto px-5 text-center space-y-5">
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-[-0.035em] text-[#111827]">
+                Put any sideloaded app anywhere.
+              </h2>
+              <p className="text-sm text-[#4b5563]">Free, open source, no jailbreak. arm64, iOS 14+, 16 KB aligned, ad-hoc signed.</p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <GlassButton
+                  size="lg"
+                  material="tinted"
+                  className="bg-[#0a84ff] !text-white"
+                  onClick={DOWNLOAD_ACTION}
+                >
+                  Download LocationSpoofer.dylib
+                </GlassButton>
+                <a href={VIRUSTOTAL_URL} target="_blank" rel="noreferrer" className="text-xs font-mono text-[#5b6478] underline underline-offset-4 hover:text-[#111827] min-h-[44px] inline-flex items-center">
+                  VirusTotal
+                </a>
+              </div>
+              <div className="pt-2"><CopyChecksum /></div>
+            </div>
+          </section>
         </main>
 
         {/* Footer */}
-        <footer className="border-t border-white/50 bg-white/35 backdrop-blur-xl py-7">
-          <div className="max-w-5xl mx-auto px-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5b6478]">
+        <footer className="relative z-10 border-t border-white/50 bg-white/40 backdrop-blur-xl py-7">
+          <div className="max-w-6xl mx-auto px-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5b6478]">
             <div>MIT License &bull; Maintained by <a href="https://github.com/getsentrix" target="_blank" rel="noreferrer" className="text-[#111827] hover:underline">@getsentrix</a></div>
             <div className="flex items-center gap-5 font-mono text-[11px]">
               <a href={REPO_URL} target="_blank" rel="noreferrer" className="hover:text-[#111827]">GitHub</a>

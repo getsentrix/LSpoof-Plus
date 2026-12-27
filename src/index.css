@@ -30,11 +30,55 @@ body {
 /* Brighter liquid backdrop: plain gradient divs (no pseudo-elements, filters or
    conic gradients) so the WebGL2 glass engine can read and refract them. */
 .liquid-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 0;
   overflow: hidden;
+  pointer-events: none;
   background: linear-gradient(155deg, #f7f9ff 0%, #e6efff 42%, #e9e7ff 74%, #fff1ee 100%);
+}
+
+/* Hero owns its DotGrid art; fade only the art into the next surface. */
+.hero-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 68%, #0007 86%, transparent 100%);
+}
+.hero-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 60% 48% at 30% 42%, rgba(247, 249, 255, 0.86) 10%, rgba(247, 249, 255, 0.45) 48%, transparent 85%);
+}
+.compare-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(10, 132, 255, 0.45);
+  pointer-events: none;
+}
+.compare-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(10, 132, 255, 0.35);
+  box-shadow: 0 4px 16px rgba(20, 40, 90, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0a84ff;
+  font-size: 14px;
+  font-weight: 700;
 }
 .liquid-blob {
   position: absolute;
@@ -420,5 +464,26 @@ body {
   }
   .ios-map {
     height: 208px;
+  }
+}
+
+@theme inline {
+  --animate-marquee: marquee var(--duration) infinite linear;
+  --animate-marquee-vertical: marquee-vertical var(--duration) linear infinite;
+  @keyframes marquee {
+  from {
+    transform: translateX(0);
+    }
+  to {
+    transform: translateX(calc(-100% - var(--gap)));
+    }
+  }
+  @keyframes marquee-vertical {
+  from {
+    transform: translateY(0);
+    }
+  to {
+    transform: translateY(calc(-100% - var(--gap)));
+    }
   }
 }
