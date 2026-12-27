@@ -5,7 +5,6 @@
 #import "LSPlusUI.h"
 #import "LSPlusMotion.h"
 #import "LSPlusUnits.h"
-#import "LSSchedulePicker.h"
 #import "LSMapLinks.h"
 #import "LSTrackIO.h"
 #import "PersistenceManager.h"
@@ -142,10 +141,10 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
     if ([LSRouteSimulator shared].isSimulating) [rows addObject:@"controls"];
     [rows addObject:@"save"];
     [rows addObject:@"schedule"];
-    [rows addObject:@"record"];
-    [rows addObject:@"draw"];
     [rows addObject:@"import"];
     [rows addObject:@"export"];
+    [rows addObject:@"record"];
+    [rows addObject:@"draw"];
     [rows addObject:@"background"];
     [rows addObject:@"roads"];
     if (self.routePlan.roadData) {
@@ -226,7 +225,7 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
     } else if ([identifier isEqualToString:@"draw"]) {
         title = self.isDrawingDirectPath ? @"Finish Drawing" : @"Draw Direct Path";
         subtitle = self.isDrawingDirectPath
-            ? [NSString stringWithFormat:@"%lu points · drag to paint, Undo or Done",
+            ? [NSString stringWithFormat:@"%lu points · tap map, Undo or Done",
                (unsigned long)self.drawnPathPoints.count]
             : @"Sketch a custom leg on the map (Direct)";
         symbol = @"scribble.variable";
@@ -423,7 +422,7 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
         [self.mapView removeOverlay:self.drawnPathOverlay];
         self.drawnPathOverlay = nil;
     }
-    self.mapHintLabel.text = @"  Drag one finger to paint · two fingers to pan · Done when finished  ";
+    self.mapHintLabel.text = @"  Tap the map to draw · Done when finished  ";
     self.mapHintLabel.hidden = NO;
     [self ls_updateDrawToolbar];
     [LSPlusHaptics impactMedium];
@@ -443,6 +442,17 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
     self.drawnPathOverlay = [MKPolyline polylineWithCoordinates:coords count:count];
     free(coords);
     if (self.drawnPathOverlay) [self.mapView addOverlay:self.drawnPathOverlay];
+}
+
+- (void)ls_handleDrawMapTap:(CLLocationCoordinate2D)coordinate {
+    if (!self.isDrawingDirectPath || !CLLocationCoordinate2DIsValid(coordinate)) return;
+    if (!self.drawRawPoints) self.drawRawPoints = [NSMutableArray array];
+    [self.drawRawPoints addObject:[[CLLocation alloc] initWithLatitude:coordinate.latitude longitude:coordinate.longitude]];
+    [self ls_applyRoadSnapToStroke];
+    [self ls_updateDrawOverlay];
+    [self ls_requestRoadSnapForStroke];
+    [LSPlusHaptics selection];
+    [self.tableView reloadData];
 }
 
 - (void)ls_finishDrawingDirectPath:(BOOL)save {
@@ -923,18 +933,31 @@ static NSString * const kLSRouteToolsCell = @"LSRouteToolsCell";
         }];
         return;
     }
-    __weak typeof(self) weakSelf = self;
-    LSSchedulePickerViewController *picker = [[LSSchedulePickerViewController alloc]
-        initWithTitle:@"Schedule Route"
-           completion:^(NSDate *start, NSDate *end, BOOL daily) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Schedule Route"
+                                                                   message:@"Start in minutes, optional stop in minutes."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.text = @"15";
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.placeholder = @"Stop in (optional)";
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Schedule" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        (void)action;
+        double startMinutes = [alert.textFields[0].text doubleValue];
+        double endMinutes = [alert.textFields[1].text doubleValue];
+        if (startMinutes <= 0.0) return;
+        NSDate *start = [NSDate dateWithTimeIntervalSinceNow:startMinutes * 60.0];
+        NSDate *end = endMinutes > startMinutes ? [NSDate dateWithTimeIntervalSinceNow:endMinutes * 60.0] : nil;
         [scheduler scheduleRouteWithName:plan.name.length > 0 ? plan.name : @"Route"
                                   archive:[plan archiveRepresentation]
-                                    start:start end:end repeatsDaily:daily];
-        [strongSelf.tableView reloadData];
-    }];
-    [self presentViewController:picker animated:YES completion:nil];
+                                    start:start end:end repeatsDaily:NO];
+        [self.tableView reloadData];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end

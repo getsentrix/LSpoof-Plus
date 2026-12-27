@@ -3,14 +3,8 @@
 This is the full list of new features and core changes from the last public version, **v1.2.10**, to this release. The public version number is **v2.0.0**. It contains the finished v2 line (tested through the v2.5.x betas).
 
 - Built on macOS with Xcode's iphoneos SDK, arm64, iOS 14.0+, 16 KB segment alignment, ad-hoc signed.
-- SHA256: `054fb6780f57d7c15bf6a866c3c0c84ecdb48c796a6df8a200685725651f4446`
+- SHA256: `d506ee12b19a14c66b76b00b7eefe195dbdd355c464be4ac429622ae283dc61b`
 - VirusTotal: https://www.virustotal.com/gui/file-analysis/Y2VkOWZkZWI5NTgzNWRhMTBlOWQ3MTM3YjEyOGY3NWM6MTc5ODMzMTY5Mg==
-
-## Latest additions
-
-- **Native date/time schedule picker**: Schedule Location and Schedule Route now open an iOS sheet with an inline calendar date and time picker, an optional end date and time, and a Repeat Daily switch, instead of minute-count text fields.
-- **Route Tools order**: Save Route, Schedule Route, Record Real Route, Draw Direct Path, Import Track or Map Link, Export or Share Route, Keep Moving in Background, Look Up Real Roads, then road toggles when road data is loaded.
-- **Freehand paint**: Draw Direct Path now works like MS Paint — drag one finger continuously to paint without lifting, taps no longer add points, strokes are kept when you start a new drag, two-finger drag still pans/zooms the map, and drawing mode stays on until Undo or Done.
 
 ---
 

@@ -396,6 +396,7 @@ typedef NS_ENUM(NSInteger, LSActivePlacementTarget) {
 - (void)ls_startRoute;
 - (void)ls_clearRouteToFresh;
 - (void)ls_beginDrawingDirectPath;
+- (void)ls_handleDrawMapTap:(CLLocationCoordinate2D)coordinate;
 - (void)ls_finishDrawingDirectPath:(BOOL)save;
 - (void)ls_updateDrawOverlay;
 - (void)ls_addStopAnimated;

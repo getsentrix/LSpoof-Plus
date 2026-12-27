@@ -9,7 +9,6 @@
 #import "LSPlusUI.h"
 #import "LSPlusMotion.h"
 #import "LSPlusUnits.h"
-#import "LSSchedulePicker.h"
 #import "LSQuickSlots.h"
 #import "LSScheduler.h"
 #import "LSTrackIO.h"
@@ -3162,18 +3161,30 @@ static const NSInteger kLSButtonLabelTag = 9903;
         }];
         return;
     }
-    __weak typeof(self) weakSelf = self;
-    LSSchedulePickerViewController *picker = [[LSSchedulePickerViewController alloc]
-        initWithTitle:@"Schedule Location"
-           completion:^(NSDate *startDate, NSDate *endDate, BOOL daily) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        [scheduler scheduleLocationWithName:@"Held location"
-                                coordinate:[PersistenceManager shared].spoofCoordinate
-                                     start:startDate end:endDate repeatsDaily:daily];
-        [strongSelf.tableView reloadData];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Schedule Location"
+                                                                   message:@"Start in minutes, optional stop in minutes."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.text = @"15";
     }];
-    [self presentViewController:picker animated:YES completion:nil];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.placeholder = @"Stop in (optional)";
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Schedule" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        (void)action;
+        double start = [alert.textFields[0].text doubleValue];
+        double end = [alert.textFields[1].text doubleValue];
+        if (start <= 0.0) return;
+        NSDate *startDate = [NSDate dateWithTimeIntervalSinceNow:start * 60.0];
+        NSDate *endDate = end > start ? [NSDate dateWithTimeIntervalSinceNow:end * 60.0] : nil;
+        [scheduler scheduleLocationWithName:@"Held location" coordinate:[PersistenceManager shared].spoofCoordinate
+                                      start:startDate end:endDate repeatsDaily:NO];
+        [self.tableView reloadData];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)handleSafeZoneLocationTapped {
